@@ -110,7 +110,7 @@ export function versionAtLeast(a: string | null, b: string): boolean {
  * 확장에게 쿠팡 검색 화면을 읽어 오게 한다 (1.2.0부터). 실패하면 html이 null — 부르는 쪽이
  * 서버 수집으로 넘어간다. reason은 왜 못 읽었는지(또는 어느 길로 읽었는지)의 짧은 기록이다.
  */
-export function runCoupangSearchViaExtension(keyword: string, ms = 45_000): Promise<{ html: string | null; reason: string }> {
+export function runCoupangSearchViaExtension(keyword: string, ms = 50_000): Promise<{ html: string | null; reason: string }> {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return new Promise(resolve => {
     const onMsg = (ev: MessageEvent) => {
