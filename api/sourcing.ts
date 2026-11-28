@@ -785,6 +785,13 @@ async function fetchViaUnlocker(
       const html = await res.text();
       // 빈/불완전 응답은 일시 오류로 간주하고 재시도 (정상 페이지는 수백 KB 이상)
       if (!html || html.length < minSize) {
+        // 빈 응답이 쿠팡 탓인지 Bright Data 탓인지는 응답 머리말에만 적혀 있다 (x-brd-error 등).
+        // 예전에는 버려서 '빈 응답'이라는 것밖에 몰랐다. 이름이 x-로 시작하는 것만 남긴다.
+        if (!html) {
+          const brd: Record<string, string> = {};
+          res.headers.forEach((v, k) => { if (/^x-/i.test(k)) brd[k] = String(v).slice(0, 160); });
+          console.warn("[Bright Data] 빈 응답", { target: targetUrl.slice(0, 90), attempt, headers: brd });
+        }
         lastStatus = res.status;
         lastSnippet = (html || "").slice(0, 300);
         lastError = html
