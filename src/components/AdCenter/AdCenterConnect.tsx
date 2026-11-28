@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Copy, Download, Loader2, Megaphone, PlayCircle, Zap } from 'lucide-react';
 import { AD_COLLECT_DAYS, buildAdBookmarklet, ymdToIso } from '../../lib/adCollector';
-import { EXT_STORE_URL, base64ToBuffer, runAdReportViaExtension, waitForExtension } from '../../lib/hoonproExt';
+import { EXT_INSTALL_LINK, EXT_INSTALL_STEPS, EXT_INSTALL_URL, EXT_VIA_STORE, base64ToBuffer, runAdReportViaExtension, waitForExtension } from '../../lib/hoonproExt';
 import { saveAdReportBuffer } from '../../lib/adReportSave';
 import { coupangApi, sinceText } from '../../lib/coupang';
 
@@ -152,8 +152,9 @@ export function AdCenterConnect({ compact = false }: { compact?: boolean }) {
         </div>
       ) : (
         <p className="mt-3 text-[12px] text-ink-2">
-          <a href={EXT_STORE_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-accent hover:underline"><Download className="h-3.5 w-3.5" />쇼크트리AI(크롬 확장프로그램)</a>
-          를 설치하면 광고센터에 가지 않고 이 화면에서 버튼 하나로 가져옵니다. 설치한 뒤 같은 크롬에서 광고센터에 로그인해 두세요.
+          <a href={EXT_INSTALL_URL} {...EXT_INSTALL_LINK} className="inline-flex items-center gap-1 font-semibold text-accent hover:underline"><Download className="h-3.5 w-3.5" />쇼크트리AI(크롬 확장프로그램)</a>
+          를 설치하면 광고센터에 가지 않고 이 화면에서 버튼 하나로 가져옵니다.
+          {EXT_VIA_STORE ? ' 설치한 뒤 같은 크롬에서 광고센터에 로그인해 두세요.' : ` (설치: ${EXT_INSTALL_STEPS.slice(0, 3).join(' → ')})`}
         </p>
       )}
       {ext && <p className="mt-3 text-[11.5px] font-semibold text-ink-3">또는 즐겨찾기로</p>}
