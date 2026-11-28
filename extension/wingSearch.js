@@ -88,17 +88,15 @@ async function hoonproWingSearchAll(items, base, xsrf, progressKey) {
     };
     return ['displayCategoryInfo=' + d(v, 0).slice(0, 300)];
   };
-  var out = [], miss = 0;
-  for (var i = 0; i < items.length; i++) {
-    var it = items[i];
-    if (progressKey && typeof self !== 'undefined' && self[progressKey]) self[progressKey](i, items.length, out.length);
+  var out = [], miss = 0, done = 0, stop = null;
+  var one = async function (it, first) {
     var rows;
     try {
       rows = await search(String(it.itemId || it.productId));
     } catch (e) {
-      if (e && (e.blocked || e.notJson)) return { rows: out, missed: miss, stopped: e.blocked ? 'blocked' : 'notJson', status: e.status };
-      if (i === 0) return { rows: out, missed: miss, stopped: 'endpoint', status: e && e.status };
-      miss++; await sleep(1500); continue;
+      if (e && (e.blocked || e.notJson)) { stop = stop || { stopped: e.blocked ? 'blocked' : 'notJson', status: e.status }; return; }
+      if (first) { stop = stop || { stopped: 'endpoint', status: e && e.status }; return; }
+      miss++; return;
     }
     var hit = null;
     for (var r = 0; r < rows.length; r++) {
@@ -111,13 +109,27 @@ async function hoonproWingSearchAll(items, base, xsrf, progressKey) {
         vendorItemId: hit.vendorItemId != null ? String(hit.vendorItemId) : undefined,
         pv28: num(hit.pvLast28Day), sales28: num(hit.salesLast28d), salePrice: num(hit.salePrice),
         category: pickCategory(hit),
-        // 윙이 알려주는 '광고 집행 중' 표시 — 검색·광고 비중을 노출 자리 추정보다 정확히 가르는 데 쓴다
         sponsored: typeof hit.sponsored === 'boolean' ? hit.sponsored : (hit.sponsored == null ? undefined : Boolean(hit.sponsored)),
         // 카테고리를 못 찾은 첫 줄만 응답 항목 이름을 함께 보낸다 (값은 보내지 않는다)
         keys: !pickCategory(hit) && out.length === 0 ? Object.keys(hit).slice(0, 60).concat(shapeOf(hit.displayCategoryInfo)) : undefined,
       });
     } else miss++;
-    await sleep(1200 + Math.floor(Math.random() * 800));
-  }
+  };
+  var tick = function () { done++; if (progressKey && typeof self !== 'undefined' && self[progressKey]) self[progressKey](Math.min(done, items.length - 1), items.length, out.length); };
+
+  // 첫 상품은 혼자 불러 어느 검색 주소가 통하는지 정한다. 나머지는 셋씩 나란히 부른다 —
+  // 하나씩 1~2초 쉬며 부르면 40개에 1분이 넘는다. 요청 사이에는 짧게 쉬고, 윙이
+  // 거절(401·403·429)하면 그 자리에서 모두 멈춘다.
+  if (items.length > 0) { await one(items[0], true); tick(); }
+  var next = 1;
+  var worker = async function () {
+    while (!stop && next < items.length) {
+      var it = items[next++];
+      await one(it, false); tick();
+      await sleep(250 + Math.floor(Math.random() * 250));
+    }
+  };
+  if (!stop) await Promise.all([worker(), worker(), worker()]);
+  if (stop) return { rows: out, missed: miss, stopped: stop.stopped, status: stop.status };
   return { rows: out, missed: miss, stopped: null };
 }

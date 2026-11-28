@@ -42,7 +42,7 @@ async function runInWingTab(items) {
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'wing-stats') return;
   port.onMessage.addListener(async msg => {
-    const items = Array.isArray(msg.items) ? msg.items.slice(0, 40) : [];
+    const items = Array.isArray(msg.items) ? msg.items.slice(0, 60) : [];
     const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
     if (items.length === 0) return send({ kind: 'error', message: '조회할 상품이 없습니다.' });
     if (!(await hasWingSession())) return send({ kind: 'error', message: '쿠팡 윙에 로그인돼 있지 않습니다. 같은 브라우저에서 wing.coupang.com에 로그인한 뒤 다시 눌러주세요.' });
