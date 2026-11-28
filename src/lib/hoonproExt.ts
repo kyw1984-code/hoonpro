@@ -184,3 +184,39 @@ export function runWingInsightViaExtension(onProgress: (step: string) => void): 
  * 쿠팡 수집을 아예 맡기지 않는다 — 스토어에 옛 버전이 승인돼 깔리더라도 요청이 나가지 않는다.
  */
 export const EXT_COUPANG_MIN = '1.3.3';
+
+/**
+ * 쿠팡 수집을 확장프로그램에 맡겨도 되는 때인가 — 사용자의 인터넷 주소가 다시 막히지 않게 아낀다.
+ *
+ * 창을 열어 읽는 것은 사람이 검색하는 것과 같은 요청이지만, 짧은 사이에 여러 번 열면
+ * 쿠팡 눈에는 자동화로 보인다. 그래서 이 브라우저에서
+ *   · 쿠팡이 막은 화면을 본 뒤 12시간은 맡기지 않는다 (서버 수집으로 간다)
+ *   · 연달아 부를 때는 15초 간격을 둔다 (그 안에 또 누르면 서버 수집으로 간다)
+ *   · 하루 40번까지만 맡긴다
+ * 기록은 이 브라우저(localStorage)에만 둔다.
+ */
+const GUARD_KEY = 'hoonpro_coupang_ext_guard';
+const BLOCK_REST_MS = 12 * 3600_000;
+const MIN_GAP_MS = 15_000;
+const DAILY_MAX = 40;
+type Guard = { blockedAt?: number; lastAt?: number; day?: string; count?: number };
+const readGuard = (): Guard => { try { return JSON.parse(localStorage.getItem(GUARD_KEY) || '{}') || {}; } catch { return {}; } };
+const writeGuard = (g: Guard) => { try { localStorage.setItem(GUARD_KEY, JSON.stringify(g)); } catch { /* 저장이 막힌 브라우저 */ } };
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** 맡겨도 되면 null, 아니면 왜 안 되는지 (서버 로그용 짧은 말) */
+export function coupangExtHold(): string | null {
+  const g = readGuard(), now = Date.now();
+  if (g.blockedAt && now - g.blockedAt < BLOCK_REST_MS) return 'rest-after-block';
+  if (g.lastAt && now - g.lastAt < MIN_GAP_MS) return 'too-soon';
+  if (g.day === today() && (g.count || 0) >= DAILY_MAX) return 'daily-max';
+  return null;
+}
+/** 확장프로그램에 한 번 맡겼다고 적는다. reason에 blocked가 있으면 쉬는 시간을 건다 */
+export function coupangExtUsed(reason: string): void {
+  const g = readGuard(), d = today();
+  writeGuard({
+    blockedAt: /blocked|:403|status:403/.test(reason) ? Date.now() : g.blockedAt,
+    lastAt: Date.now(), day: d, count: (g.day === d ? g.count || 0 : 0) + 1,
+  });
+}
