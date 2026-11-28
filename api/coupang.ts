@@ -8426,13 +8426,13 @@ async function handleWingStats(req: VercelRequest, res: VercelResponse) {
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
   const { data, error } = await supabase
     .from('sourcing_wing_stats')
-    .select('product_id, item_id, pv28, sales28, sale_price, category, fetched_at')
+    .select('product_id, item_id, pv28, sales28, sale_price, category, sponsored, fetched_at')
     .in('product_id', ids)
     .gte('fetched_at', since);
   if (error) return res.status(500).json({ error: '판매 데이터를 불러오지 못했습니다.' });
   const stats: Record<string, unknown> = {};
   for (const r of data ?? []) {
-    stats[r.product_id] = { itemId: r.item_id, pv28: r.pv28, sales28: r.sales28, salePrice: r.sale_price, category: r.category, fetchedAt: r.fetched_at };
+    stats[r.product_id] = { itemId: r.item_id, pv28: r.pv28, sales28: r.sales28, salePrice: r.sale_price, category: r.category, sponsored: r.sponsored, fetchedAt: r.fetched_at };
   }
   return res.status(200).json({ stats });
 }
@@ -8467,6 +8467,7 @@ async function handleWingStatsSave(userId: string, req: VercelRequest, res: Verc
       product_id: id(r?.productId), item_id: id(r?.itemId), vendor_item_id: id(r?.vendorItemId),
       pv28: int(r?.pv28, 1e9), sales28: int(r?.sales28, 1e8), sale_price: int(r?.salePrice, 1e9),
       category: typeof r?.category === 'string' && r.category.trim() ? r.category.trim().slice(0, 300) : null,
+      sponsored: typeof r?.sponsored === 'boolean' ? r.sponsored : null,
       fetched_by: userId, fetched_at: now,
     }))
     // 조회수도 판매량도 없으면 저장할 것이 없다
@@ -8474,7 +8475,7 @@ async function handleWingStatsSave(userId: string, req: VercelRequest, res: Verc
   // 카테고리가 하나도 없으면 윙 응답의 항목 이름을 남긴다 (값은 남기지 않는다) — 이름이 바뀐 걸 알아채려고
   if (clean.length > 0 && clean.every((r: any) => !r.category)) {
     const sampleKeys = rows.find((r: any) => Array.isArray(r?.keys))?.keys;
-    console.warn('[윙 판매 데이터] 카테고리 없음', { rows: clean.length, keys: Array.isArray(sampleKeys) ? sampleKeys.map((k: unknown) => String(k).slice(0, 40)).slice(0, 60) : null });
+    console.warn('[윙 판매 데이터] 카테고리 없음', { rows: clean.length, keys: Array.isArray(sampleKeys) ? sampleKeys.map((k: unknown) => String(k).slice(0, 320)).slice(0, 62) : null });
   }
   if (clean.length === 0) return res.status(200).json({ ok: true, saved: 0 });
   const { error } = await supabase.from('sourcing_wing_stats').upsert(clean, { onConflict: 'product_id' });
