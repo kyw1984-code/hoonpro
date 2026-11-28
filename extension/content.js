@@ -36,7 +36,7 @@
       var err = chrome.runtime.lastError;
       if (err) reply({ kind: 'error', message: '확장 프로그램과 연결이 끊겼습니다. 페이지를 새로고침해 주세요.' });
     });
-    if (d.type === 'wing-stats') port.postMessage({ items: Array.isArray(d.items) ? d.items.slice(0, 40) : [] });
+    if (d.type === 'wing-stats') port.postMessage({ items: Array.isArray(d.items) ? d.items.slice(0, 60) : [] });
     else if (d.type === 'coupang-search') port.postMessage({ keyword: String(d.keyword || '').slice(0, 100) });
     else port.postMessage({ days: Number(d.days) || 30 });
   });

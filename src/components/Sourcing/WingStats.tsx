@@ -59,6 +59,9 @@ export function WingStatLine({ stat, listPrice }: { stat?: WingStat; listPrice: 
   );
 }
 
+/** 확장프로그램은 셋씩 나란히 불러 빠르다 — 검색 한 쪽(60개)을 한 번에 가져온다 */
+const EXT_MAX_ITEMS = 60;
+
 /** 목록 위의 안내 줄 — 조회할 상품을 적어 두고, 즐겨찾기를 건넨다 */
 export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }: {
   keyword: string; products: P[]; stats: Record<string, WingStat>; onSaved: () => void;
@@ -71,7 +74,7 @@ export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }
   const [extMsg, setExtMsg] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => { void waitForExtension().then(setExt); }, []);
   const fetchViaExtension = async () => {
-    const items = missing.slice(0, WING_MAX_ITEMS).map(p => ({ productId: p.productId, itemId: itemIdFromUrl(p.productUrl), name: p.productName.slice(0, 40) }));
+    const items = missing.slice(0, EXT_MAX_ITEMS).map(p => ({ productId: p.productId, itemId: itemIdFromUrl(p.productUrl), name: p.productName.slice(0, 40) }));
     if (items.length === 0) return;
     setExtMsg(null); setExtBusy('윙에 연결하는 중...');
     try {
@@ -127,7 +130,7 @@ export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }
           <button onClick={() => void fetchViaExtension()} disabled={!!extBusy}
             className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60">
             {extBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-            {extBusy ? '가져오는 중' : `데이터 가져오기 (${Math.min(missing.length, WING_MAX_ITEMS)}개)`}
+            {extBusy ? '가져오는 중' : `데이터 가져오기 (${Math.min(missing.length, EXT_MAX_ITEMS)}개)`}
           </button>
         )}
         {missing.length > 0 && !ext && (
