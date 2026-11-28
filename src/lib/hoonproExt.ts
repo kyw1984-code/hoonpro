@@ -96,3 +96,28 @@ export function getExtLoginStatus(ms = 6000): Promise<{ wing: boolean; ads: bool
     window.postMessage({ hoonproExt: true, type: 'status', requestId }, window.location.origin);
   });
 }
+
+/** a가 b 이상인 버전인가 ('1.2.0' 꼴) */
+export function versionAtLeast(a: string | null, b: string): boolean {
+  if (!a) return false;
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+  return true;
+}
+
+/** 확장에게 쿠팡 검색 화면을 읽어 오게 한다 (1.2.0부터). 실패하면 null — 부르는 쪽이 서버 수집으로 넘어간다 */
+export function runCoupangSearchViaExtension(keyword: string, ms = 35_000): Promise<string | null> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise(resolve => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      if (d.kind === 'done') { cleanup(); resolve(typeof d.html === 'string' ? d.html : null); }
+      else if (d.kind === 'error') { cleanup(); resolve(null); }
+    };
+    const timer = setTimeout(() => { cleanup(); resolve(null); }, ms);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'coupang-search', requestId, keyword }, window.location.origin);
+  });
+}

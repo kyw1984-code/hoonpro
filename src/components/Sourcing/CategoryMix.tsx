@@ -57,7 +57,7 @@ export function CategoryMix({ current, refreshKey }: { current: string[]; refres
     <div className="mb-4 rounded-card border border-line bg-paper">
       <button onClick={() => setOpen(o => !o)} className="flex w-full items-center gap-2 px-4 py-3 text-left">
         <Layers className="h-4 w-4 shrink-0 text-accent" />
-        <span className="text-[13px] font-semibold text-ink">카테고리별 자연 · 광고 판매 비중 <span className="font-normal text-ink-3">(추정)</span></span>
+        <span className="text-[13px] font-semibold text-ink">카테고리별 검색 · 광고 판매 비중 <span className="font-normal text-ink-3">(추정)</span></span>
         <span className="ml-auto whitespace-nowrap text-[11.5px] text-ink-3">{total > 0 ? `상품 ${total.toLocaleString()}개 기준` : '데이터 모으는 중'}</span>
         <ChevronDown className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -88,7 +88,7 @@ export function CategoryMix({ current, refreshKey }: { current: string[]; refres
                     <tr>
                       <th className="py-1.5 pr-3 text-left font-semibold">카테고리</th>
                       <th className="w-[38%] px-2 py-1.5 text-left font-semibold">비중</th>
-                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">자연</th>
+                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">검색</th>
                       <th className="whitespace-nowrap px-2 py-1.5 text-right font-semibold">광고 의존</th>
                       <th className="whitespace-nowrap py-1.5 pl-2 text-right font-semibold">상품 수</th>
                     </tr>
@@ -121,7 +121,7 @@ export function CategoryMix({ current, refreshKey }: { current: string[]; refres
                 </table>
               </div>
               <p className="mt-2.5 text-[11px] leading-relaxed text-ink-3">
-                검색에서 광고 자리로 나왔는지와 자연 순위로 가른 추정치입니다. 실제 광고 판매 수량이 아닙니다. 상품 {MIN_SAMPLE}개 미만인 카테고리는 흐리게 표시합니다. 판매 데이터를 가져올수록 정확해집니다.
+                검색에서 광고 자리로 나왔는지와 검색 순위로 가른 추정치입니다. 실제 광고 판매 수량이 아닙니다. 상품 {MIN_SAMPLE}개 미만인 카테고리는 흐리게 표시합니다. 판매 데이터를 가져올수록 정확해집니다.
               </p>
             </>
           )}

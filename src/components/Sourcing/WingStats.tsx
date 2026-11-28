@@ -5,11 +5,12 @@
  * 상품은 모두가 함께 쓰므로, 누군가 이미 조회한 상품은 누르지 않아도 보인다.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, BookmarkPlus, Check, Copy, Download, LayoutGrid, List, Loader2, Zap } from 'lucide-react';
+import { BarChart3, BookmarkPlus, Check, Copy, Download, LayoutGrid, Trophy, List, Loader2, Zap } from 'lucide-react';
 import { EXT_STORE_URL, runWingStatsViaExtension, waitForExtension } from '../../lib/hoonproExt';
 import { getToken } from '../../lib/auth';
 import { buildWingStatsBookmarklet, conversionRate, itemIdFromUrl, WING_MAX_ITEMS, WING_WANTED_KEY } from '../../lib/wingStats';
 
+export type ProductView = 'table' | 'card' | 'rank';
 export interface WingStat { itemId?: string; pv28: number | null; sales28: number | null; salePrice: number | null; category?: string | null; fetchedAt: string }
 type P = { productId: string; productUrl: string; productName: string; productPrice: number };
 
@@ -61,7 +62,7 @@ export function WingStatLine({ stat, listPrice }: { stat?: WingStat; listPrice: 
 /** 목록 위의 안내 줄 — 조회할 상품을 적어 두고, 즐겨찾기를 건넨다 */
 export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }: {
   keyword: string; products: P[]; stats: Record<string, WingStat>; onSaved: () => void;
-  view: 'table' | 'card'; onView: (v: 'table' | 'card') => void;
+  view: ProductView; onView: (v: ProductView) => void;
 }) {
   const [open, setOpen] = useState(false);
   // 쇼크트리AI(확장 프로그램)가 있으면 즐겨찾기 없이 바로 가져온다
@@ -116,7 +117,7 @@ export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }
           <b>판매 데이터</b> <span className="text-ink-3">(최근 28일 클릭수·판매량·전환율)</span> — {products.length}개 중 <b>{have}개</b> 표시 중
         </p>
         <div className="ml-auto flex overflow-hidden rounded-control border border-line">
-          {([['table', '표', List], ['card', '카드', LayoutGrid]] as const).map(([v, label, Icon]) => (
+          {([['rank', '랭킹', Trophy], ['table', '표', List], ['card', '카드', LayoutGrid]] as const).map(([v, label, Icon]) => (
             <button key={v} onClick={() => onView(v)} className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[12px] font-semibold ${view === v ? 'bg-ink text-paper' : 'text-ink-2 hover:text-ink'}`}>
               <Icon className="h-3.5 w-3.5" />{label}
             </button>

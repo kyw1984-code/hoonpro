@@ -24,7 +24,7 @@
       } catch (e) { /* 확장이 갱신되는 중 — 답하지 않으면 화면이 '모름'으로 둔다 */ }
       return;
     }
-    if (d.type !== 'wing-stats' && d.type !== 'ad-report') return;
+    if (d.type !== 'wing-stats' && d.type !== 'ad-report' && d.type !== 'coupang-search') return;
 
     var port = chrome.runtime.connect({ name: d.type });
     var reply = function (msg) {
@@ -37,6 +37,7 @@
       if (err) reply({ kind: 'error', message: '확장 프로그램과 연결이 끊겼습니다. 페이지를 새로고침해 주세요.' });
     });
     if (d.type === 'wing-stats') port.postMessage({ items: Array.isArray(d.items) ? d.items.slice(0, 40) : [] });
+    else if (d.type === 'coupang-search') port.postMessage({ keyword: String(d.keyword || '').slice(0, 100) });
     else port.postMessage({ days: Number(d.days) || 30 });
   });
 

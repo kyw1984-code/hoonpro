@@ -104,7 +104,7 @@ chrome.runtime.onConnect.addListener(port => {
 
 // ── 로그인 상태 (화면 위 표시등용) ──
 // 첫 화면을 열어 보고 로그인 화면으로 돌려보내는지로 가린다. 로그인 화면은 다른
-// 주소(xauth 등)라 요청이 실패하거나 주소가 바뀐다. 자주 묻지 않게 30초 동안 기억한다.
+// 주소(xauth 등)라 요청이 실패하거나 주소가 바뀐다. 연달아 묻는 것만 막게 5초 동안 기억한다.
 async function loggedIn(base) {
   try {
     const res = await fetch(base + '/', { credentials: 'include', redirect: 'follow', cache: 'no-store' });
@@ -113,15 +113,81 @@ async function loggedIn(base) {
     return u.origin === base && !/login|signin|sso|auth/i.test(u.pathname);
   } catch { return false; }
 }
+// 광고센터는 첫 화면이 다른 주소를 거쳐 돌아오는 경우가 있어 위 방법만으로는 놓친다.
+// 열려 있는 광고센터 탭 → 첫 화면 → 보고서 API 순으로 하나라도 통하면 로그인으로 본다.
+async function adsLoggedIn() {
+  try {
+    const tabs = await chrome.tabs.query({ url: ADS + '/*' });
+    if (tabs.some(t => { try { return !/login|signin/i.test(new URL(t.url).pathname); } catch { return false; } })) return true;
+  } catch { /* 다음 방법으로 */ }
+  if (await loggedIn(ADS)) return true;
+  try {
+    const res = await fetch(ADS + '/marketing-reporting/v2/graphql', {
+      method: 'POST', credentials: 'include', cache: 'no-store',
+      headers: { 'content-type': 'application/json', accept: '*/*' }, body: JSON.stringify({ query: '{__typename}' }),
+    });
+    // 로그인이 풀렸으면 401·403, 로그인돼 있으면 200(또는 질의 오류 400)
+    return res.status === 200 || res.status === 400;
+  } catch { return false; }
+}
 let statusCache = { at: 0, value: null };
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'status') return;
   (async () => {
-    if (!statusCache.value || Date.now() - statusCache.at > 30000) {
-      const [wing, ads] = await Promise.all([loggedIn(WING), loggedIn(ADS)]);
+    if (!statusCache.value || Date.now() - statusCache.at > 5000) {
+      const [wing, ads] = await Promise.all([loggedIn(WING), adsLoggedIn()]);
       statusCache = { at: Date.now(), value: { wing, ads } };
     }
     sendResponse(statusCache.value);
   })();
   return true; // 비동기로 답한다
+});
+
+// ── 쿠팡 검색 결과 (소싱AI '쿠팡 분석') ──
+// 서버가 대신 읽으면 쿠팡이 자주 막고 느리다. 판매자 본인의 크롬으로 검색 화면을 읽어
+// 그대로 넘긴다. 바로 읽기가 안 되면 뒤에서 탭을 잠깐 열어 읽고 닫는다.
+const SHOP = 'https://www.coupang.com';
+const looksLikeSearch = html => typeof html === 'string' && html.length >= 20000 && /\/vp\/products\/\d+/.test(html);
+
+async function searchInTab(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    await new Promise(resolve => {
+      const done = (id, info) => { if (id === tab.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
+      chrome.tabs.onUpdated.addListener(done);
+      setTimeout(resolve, 20000);
+    });
+    // 상품 목록이 늦게 그려지는 경우를 위해 몇 번 다시 읽는다
+    for (let i = 0; i < 4; i++) {
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.documentElement.outerHTML });
+      if (res && looksLikeSearch(res.result)) return res.result;
+      await new Promise(r => setTimeout(r, 1200));
+    }
+    return null;
+  } finally {
+    try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ }
+  }
+}
+
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'coupang-search') return;
+  port.onMessage.addListener(async msg => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const keyword = String(msg.keyword || '').trim().slice(0, 100);
+    if (!keyword) return send({ kind: 'error', message: '검색어가 없습니다.' });
+    const url = SHOP + '/np/search?q=' + encodeURIComponent(keyword) + '&channel=user&sorter=scoreDesc&listSize=60';
+    try {
+      let html = null;
+      try {
+        const res = await fetch(url, { credentials: 'include', cache: 'no-store', headers: { accept: 'text/html,application/xhtml+xml' } });
+        if (res.ok) { const t = await res.text(); if (looksLikeSearch(t)) html = t; }
+      } catch { /* 탭으로 다시 */ }
+      let mode = 'direct';
+      if (!html) { mode = 'tab'; html = await searchInTab(url); }
+      if (!html) return send({ kind: 'error', message: '쿠팡 검색 화면을 읽지 못했습니다.' });
+      send({ kind: 'done', html, mode });
+    } catch (e) {
+      send({ kind: 'error', message: '쿠팡 검색 중 오류: ' + (e && e.message ? e.message : String(e)) });
+    }
+  });
 });

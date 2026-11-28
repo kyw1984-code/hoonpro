@@ -18,12 +18,12 @@ export function salesTypeOf(p: { isAd: boolean; organicRank?: number | null }): 
 }
 
 export const SALES_TYPE: Record<SalesType, { label: string; cls: string; bar: string; hint: string; order: number }> = {
-  organic: { label: '자연 판매형', cls: 'bg-positive-soft text-positive', bar: 'bg-positive', order: 0,
-    hint: '광고 자리 없이 자연 순위로 노출되고 있습니다 (추정)' },
+  organic: { label: '검색 판매형', cls: 'bg-positive-soft text-positive', bar: 'bg-positive', order: 0,
+    hint: '광고 자리 없이 검색 순위로 노출되고 있습니다 (추정)' },
   mixed: { label: '혼합형', cls: 'bg-caution-soft text-caution', bar: 'bg-caution', order: 1,
-    hint: `광고 자리에도 나오고 자연 순위도 ${ORGANIC_VISIBLE_RANK}위 안입니다 (추정)` },
+    hint: `광고 자리에도 나오고 검색 순위도 ${ORGANIC_VISIBLE_RANK}위 안입니다 (추정)` },
   ad: { label: '광고 의존형', cls: 'bg-critical-soft text-critical', bar: 'bg-critical', order: 2,
-    hint: `광고 자리로 노출되고 자연 순위는 ${ORGANIC_VISIBLE_RANK}위 밖이거나 없습니다 (추정)` },
+    hint: `광고 자리로 노출되고 검색 순위는 ${ORGANIC_VISIBLE_RANK}위 밖이거나 없습니다 (추정)` },
 };
 
 /**
@@ -36,7 +36,13 @@ export function salesTypeMix<T extends { productId: string; isAd: boolean; organ
   if (products.length === 0) return null;
   const known = products.filter(p => sales(p) != null);
   const totalSales = known.reduce((a, p) => a + (sales(p) || 0), 0);
-  const bySales = known.length * 2 >= products.length && totalSales > 0;
+  // 판매량으로 세려면 유형마다 판매량을 아는 상품이 절반은 돼야 한다. 광고 상품만
+  // 판매량이 비어 있으면 그 몫이 0으로 잡혀 검색 비중이 부풀려진다 — 그럴 땐 상품 수로 센다.
+  const covered = (['organic', 'mixed', 'ad'] as SalesType[]).every(t => {
+    const all = products.filter(p => salesTypeOf(p) === t);
+    return all.length === 0 || all.filter(p => sales(p) != null).length * 2 >= all.length;
+  });
+  const bySales = covered && known.length * 2 >= products.length && totalSales > 0;
   const sum: Record<SalesType, number> = { organic: 0, mixed: 0, ad: 0 };
   for (const p of bySales ? known : products) sum[salesTypeOf(p)] += bySales ? (sales(p) || 0) : 1;
   const total = bySales ? totalSales : products.length;

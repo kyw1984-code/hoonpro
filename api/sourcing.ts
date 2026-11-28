@@ -741,6 +741,7 @@ async function fetchViaUnlocker(
   // 재시도 간격. 기본값은 일시적인 오류를 넘기려는 짧은 간격이고, 차단이
   // 의심될 때는 부르는 쪽에서 훨씬 길게 준다. 연달아 두드리면 더 막힌다.
   backoffMs = 1500,
+  timeoutMs = UNLOCKER_TIMEOUT_MS,
   // 실패했을 때 응답 본문을 조금 남긴다. 예전에는 길이만 알려주고 내용은
   // 버려서, "len=177"만 보고는 쿠팡이 막은 것인지 Bright Data가 거절한 것인지
   // 구분할 수가 없었다. 화면에는 관리자에게만 보여주고 로그에는 늘 남긴다.
@@ -754,7 +755,7 @@ async function fetchViaUnlocker(
     // 5분(maxDuration)까지 붙들려 화면이 그대로 멈춘다 — 리뷰 분석이 그랬다.
     // 끊고 다시 부르는 편이 훨씬 빨리 온다.
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), UNLOCKER_TIMEOUT_MS);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch("https://api.brightdata.com/request", {
         method: "POST",
@@ -794,7 +795,7 @@ async function fetchViaUnlocker(
       return { ok: true, html };
     } catch (e: any) {
       lastError = e?.name === "AbortError"
-        ? `Bright Data가 ${Math.round(UNLOCKER_TIMEOUT_MS / 1000)}초 안에 응답하지 않았습니다.`
+        ? `Bright Data가 ${Math.round(timeoutMs / 1000)}초 안에 응답하지 않았습니다.`
         : e?.message || "Bright Data 호출 실패";
     } finally {
       clearTimeout(timer);
@@ -1948,7 +1949,12 @@ function scoreProducts(
   const competitionRate =
     keywordVolume > 0 && totalCount > 0 ? Math.round((totalCount / keywordVolume) * 100) / 100 : null;
 
-  const scored = organic.map(p => {
+  // 목록에는 광고 자리로만 나온 상품도 넣는다. 빼면 "광고로 파는 상품"이 통째로 사라져
+  // 검색·광고 비중이 늘 검색 100%로 나온다. 시장 통계(리뷰·가격·로켓 비중)는 위에서
+  // 광고를 뺀 목록으로 이미 냈으므로 달라지지 않는다.
+  const organicSet = new Set(organic);
+  const listed = [...organic, ...parsed.filter(p => !organicSet.has(p))];
+  const scored = listed.map(p => {
     // 수요 검증: 리뷰 수 로그 스케일 (30개 → 37, 300개 → 62, 3천개 → 87)
     const demandScore = Math.min(100, Math.round(Math.log10(p.reviewCount + 1) * 25));
     // 진입 용이성: 로켓(직매입) 직접경쟁 여부
@@ -2114,7 +2120,12 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
   const keyword = typeof req.query.keyword === "string" ? req.query.keyword.trim() : "";
   const keywordVolume = Number(req.query.volume) || 0;
   if (!keyword) return res.status(400).json({ error: "keyword가 필요합니다." });
-  if (!BRIGHTDATA_API_TOKEN) {
+  // 확장프로그램이 판매자 브라우저에서 읽어 온 쿠팡 검색 화면. 판매자 본인의 접속이라
+  // 차단이 거의 없고 몇 초면 온다. 있으면 이것부터 쓰고, 못 읽으면 아래 수집으로 넘어간다.
+  const browserHtml = req.method === "POST" && typeof req.body?.html === "string"
+    && req.body.html.length >= 20000 && req.body.html.length <= 4_000_000 ? (req.body.html as string) : null;
+  const browserProbe = req.query.browser === "1";
+  if (!BRIGHTDATA_API_TOKEN && !browserHtml && !browserProbe) {
     return res.status(500).json({
       error:
         "Bright Data API 토큰이 설정되지 않았습니다. Vercel 환경변수에 BRIGHTDATA_API_TOKEN을 등록하고, brightdata.com 대시보드에서 Web Unlocker 존을 만든 뒤 존 이름을 BRIGHTDATA_UNLOCKER_ZONE에 등록해주세요.",
@@ -2131,7 +2142,24 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
   if (cached && cached.ageMs < 24 * 3600 * 1000) {
     parsed = cached.payload;
     servedFrom = "cache";
-  } else {
+  } else if (browserProbe) {
+    // 새로 받아야 한다 — 화면이 확장프로그램으로 읽어서 다시 보낸다. 한도는 쓰지 않는다
+    return res.status(200).json({ keyword, needHtml: true });
+  }
+  if (!parsed && browserHtml) {
+    const p = parseCoupangSearch(browserHtml);
+    if (p.products.length >= 5) {
+      parsed = { products: p.products, totalCount: p.totalCount, totalCountEstimated: p.totalCountEstimated };
+      await cacheSet(cacheKey, parsed);
+      await recordObservations(keyword, p.products);
+      await recordRankObservations(keyword, p.products);
+    } else {
+      // 못 읽은 이유를 남긴다 — 쿠팡이 화면을 바꿨거나 로그인·확인 화면이 온 경우
+      console.warn("[소싱] 브라우저 수집 파싱 실패 → 서버 수집으로", { keyword, len: browserHtml.length, diagnostics: p.diagnostics.slice(0, 400) });
+    }
+  }
+  if (!parsed) {
+    if (!BRIGHTDATA_API_TOKEN) return res.status(502).json({ error: "쿠팡 검색 결과를 읽지 못했습니다. 잠시 후 다시 시도해주세요." });
     // 신규 수집(외부 비용 발생)만 일일 사용 한도에 포함 — 캐시 조회는 무료
     if (!decoded?.isAdmin && supabase) {
       try {
@@ -2159,7 +2187,9 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
     const url = `https://www.coupang.com/np/search?q=${encodeURIComponent(keyword)}&channel=user&sorter=scoreDesc&listSize=60`;
     // 쿠팡이 빈 응답을 돌려주는 때(차단)가 몰려서 온다. 1.5초 간격 세 번으로는
     // 같은 차단에 세 번 부딪힐 뿐이라, 3·6·9초로 벌려 네 번 부른다.
-    const result = await fetchViaUnlocker(url, 3, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 3000);
+    // 검색 화면은 보통 10초 안에 온다. 한 번에 60초씩 기다리면 막힌 호출 하나가 화면을
+    // 통째로 붙든다 — 20초에 끊고 다시 부른다.
+    const result = await fetchViaUnlocker(url, 2, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 2000, 20_000);
     if (result.ok) {
       const p = parseCoupangSearch(result.html!);
       parseDebug = p.diagnostics;
@@ -3058,12 +3088,12 @@ async function handleSavedCompare(req: VercelRequest, res: VercelResponse) {
 // ─── 메인 핸들러 ──────────────────────────────────────────────────────────────
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   if (req.method === "OPTIONS") return res.status(200).end();
-  if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
-
   const type = typeof req.query.type === "string" ? req.query.type : "";
+  // POST는 확장프로그램이 읽어 온 쿠팡 검색 화면을 받는 products 하나뿐이다
+  if (req.method !== "GET" && !(req.method === "POST" && type === "products")) return res.status(405).json({ error: "Method not allowed" });
 
   // 크론은 CRON_SECRET으로 자체 인증. 실행 기록은 관리자 [시스템 상태]에 남는다.
   if (type === "cron") return await runCron(supabase, "sourcing-cron", res, () => handleCron(req, res));

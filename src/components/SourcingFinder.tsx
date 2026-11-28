@@ -20,7 +20,10 @@ import { getToken } from '../lib/auth';
 import { sortByRelevance } from '../lib/keywordRelevance';
 import { ReviewSummaryView, SaveReviewButton, safeJson } from './ReviewAnalyzer';
 import { SaveToWorksButton } from './SaveToWorks';
-import { useWingStats, WingStatLine, WingStatsBar } from './Sourcing/WingStats';
+import { useWingStats, WingStatLine, WingStatsBar, type ProductView } from './Sourcing/WingStats';
+import { KeywordInsight } from './Sourcing/KeywordInsight';
+import { ExtInstallBanner } from './Sourcing/ExtInstallBanner';
+import { extensionVersion, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, salesTypeMix, salesTypeOf, type SalesType } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
@@ -210,7 +213,7 @@ export function SourcingFinder() {
   // 1688 소싱처(중달이) 팝업 — 추천인 코드 복사와 이동 버튼만 둔다
   const [referralModal, setReferralModal] = useState<{ imageUrl: string; copied: boolean; blocked: boolean } | null>(null);
   const [rocketFilter, setRocketFilter] = useState<'all' | 'general' | 'jet' | 'rocket'>('all');
-  const [prodSort, setProdSort] = useState<'opportunityScore' | 'reviewCount' | 'rank' | 'priceAsc'>('opportunityScore');
+  const [prodSort, setProdSort] = useState<'opportunityScore' | 'reviewCount' | 'rank' | 'priceAsc'>('rank');
   const [excludeBrands, setExcludeBrands] = useState(true);
   const [gemMode, setGemMode] = useState(false);
   const [prodMinPrice, setProdMinPrice] = useState('');
@@ -430,8 +433,27 @@ export function SourcingFinder() {
     try {
       const params = new URLSearchParams({ type: 'products', keyword: kw });
       if (volume > 0) params.set('volume', String(volume));
-      const res = await fetch(`/api/sourcing?${params.toString()}`, { headers: authHeaders() });
-      const data = await readJson(res);
+      // 확장프로그램(1.2.0+)이 있으면 내 크롬으로 쿠팡 검색 화면을 읽어 보낸다 — 빠르고 차단이 거의 없다.
+      // 서버에 최근 결과가 있으면 그걸 쓰고, 확장이 못 읽으면 예전처럼 서버가 수집한다.
+      const url = `/api/sourcing?${params.toString()}`;
+      let res: Response | null = null;
+      let data: any = null;
+      if (versionAtLeast(extensionVersion(), '1.2.0')) {
+        res = await fetch(`${url}&browser=1`, { headers: authHeaders() });
+        data = await readJson(res);
+        if (res.ok && data?.needHtml) {
+          const html = await runCoupangSearchViaExtension(kw);
+          res = null;
+          if (html && html.length <= 4_000_000) {
+            res = await fetch(url, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+            data = await readJson(res);
+          }
+        }
+      }
+      if (!res) {
+        res = await fetch(url, { headers: authHeaders() });
+        data = await readJson(res);
+      }
       if (!res.ok || (data.error && !data.products?.length)) {
         setProdError(data.error || '상품 조회 실패');
         setProducts([]);
@@ -555,8 +577,11 @@ export function SourcingFinder() {
 
   const { stats: wingStats, reload: reloadWingStats } = useWingStats(displayProducts);
   // 표가 기본 — 여러 상품의 숫자를 견주기 좋다. 고른 보기는 기억해 둔다
-  const [productView, setProductView] = useState<'table' | 'card'>(() => (localStorage.getItem('sourcingProductView') === 'card' ? 'card' : 'table'));
-  const changeProductView = (v: 'table' | 'card') => {
+  const [productView, setProductView] = useState<ProductView>(() => {
+    const v = localStorage.getItem('sourcingProductView');
+    return v === 'card' || v === 'rank' ? v : 'table';
+  });
+  const changeProductView = (v: ProductView) => {
     setProductView(v);
     try { localStorage.setItem('sourcingProductView', v); } catch { /* 무시 */ }
   };
@@ -676,6 +701,8 @@ export function SourcingFinder() {
             </button>
           </div>
         </div>
+
+        <ExtInstallBanner />
 
         {/* 주간 소싱 브리핑 — 다음 달 시즌 키워드 중 기회점수 상위 */}
         {briefing?.items?.length > 0 && (
@@ -1193,14 +1220,14 @@ export function SourcingFinder() {
                       </div>
                       {typeMix && (
                         <div className="bg-paper-2 rounded-card p-4 border border-line">
-                          <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-2 mb-2">자연 · 광고 판매 비중 (추정)</p>
+                          <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-2 mb-2">검색 · 광고 판매 비중 (추정)</p>
                           <div className="flex h-2.5 w-full rounded-full overflow-hidden bg-line mb-2">
                             {(['organic', 'mixed', 'ad'] as SalesType[]).map(t => (
                               <div key={t} style={{ width: `${typeMix.share[t]}%` }} className={`h-full ${SALES_TYPE[t].bar}`} />
                             ))}
                           </div>
                           <div className="flex justify-between text-[10px] font-semibold">
-                            <span className="text-positive">자연 {typeMix.share.organic}%</span>
+                            <span className="text-positive">검색 {typeMix.share.organic}%</span>
                             <span className="text-caution">혼합 {typeMix.share.mixed}%</span>
                             <span className="text-critical">광고 의존 {typeMix.share.ad}%</span>
                           </div>
@@ -1297,9 +1324,9 @@ export function SourcingFinder() {
                       <ArrowUpDown className="w-3.5 h-3.5 text-ink-3" />
                       <select value={prodSort} onChange={e => setProdSort(e.target.value as any)}
                         className="cursor-pointer bg-transparent text-[12px] font-medium text-ink outline-none">
+                        <option value="rank">쿠팡 순위순</option>
                         <option value="opportunityScore">기회점수순</option>
                         <option value="reviewCount">리뷰 많은순</option>
-                        <option value="rank">쿠팡 노출순</option>
                         <option value="priceAsc">가격 낮은순</option>
                       </select>
                     </div>
@@ -1317,7 +1344,18 @@ export function SourcingFinder() {
                   {/* 상품 그리드 */}
                   {displayProducts.length > 0 && <CategoryMix current={shownCategories} refreshKey={shownCategories.length} />}
                   <WingStatsBar keyword={activeKeyword ?? ''} products={displayProducts} stats={wingStats} view={productView} onView={changeProductView} onSaved={() => void reloadWingStats()} />
-                  {displayProducts.length > 0 && productView === 'table' ? (
+                  {displayProducts.length > 0 && productView === 'rank' ? (
+                    <KeywordInsight<Product>
+                      keyword={activeKeyword ?? ''}
+                      products={displayProducts}
+                      stats={wingStats}
+                      keywords={displayKeywords}
+                      volume={[seedStat, ...displayKeywords].find(k => k?.keyword === activeKeyword)?.monthlyVolume ?? null}
+                      onCalc={(p: Product) => openCalcForProduct(p)}
+                      onReview={(p: Product) => fetchReviewAnalysis(p)}
+                      onKeyword={k => { const hit = displayKeywords.find(x => x.keyword === k); void fetchProducts(k, hit?.monthlyVolume); }}
+                    />
+                  ) : displayProducts.length > 0 && productView === 'table' ? (
                     <ProductTable<Product>
                       products={displayProducts}
                       stats={wingStats}
@@ -1374,7 +1412,7 @@ export function SourcingFinder() {
                             </div>
                             <div className="absolute top-3 left-3 px-2 py-1 bg-ink/70 text-paper text-[10px] font-semibold rounded-control backdrop-blur-sm">
                               {product.isAd
-                                ? <>광고 {product.rank}위{product.organicRank ? <span className="ml-1 font-medium text-ink-2">· 자연 {product.organicRank}위</span> : null}</>
+                                ? <>광고 {product.rank}위{product.organicRank ? <span className="ml-1 font-medium text-ink-2">· 검색 {product.organicRank}위</span> : null}</>
                                 : <>노출 {product.rank}위</>}
                             </div>
                           </a>
