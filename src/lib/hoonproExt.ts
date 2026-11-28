@@ -222,3 +222,8 @@ export function coupangExtUsed(reason: string): void {
     lastAt: Date.now(), day: d, count: (g.day === d ? g.count || 0 : 0) + 1,
   });
 }
+
+/** 쉬는 시간·횟수 기록을 지운다. 주소에 ?coupang-reset=1 을 붙여 열면 불린다 (차단을 푼 뒤 바로 다시 써 보려고) */
+export function coupangExtReset(): void {
+  try { localStorage.removeItem(GUARD_KEY); } catch { /* 저장이 막힌 브라우저 */ }
+}
