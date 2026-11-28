@@ -2178,6 +2178,8 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
     const p = parseCoupangSearch(browserHtml);
     if (p.products.length >= 5) {
       parsed = { products: p.products, totalCount: p.totalCount, totalCountEstimated: p.totalCountEstimated };
+      // 어느 길로 받았는지 남긴다 — 서버 수집과 구분하려고
+      console.info("[소싱] 브라우저 수집", { keyword, products: p.products.length, len: browserHtml.length });
       await cacheSet(cacheKey, parsed);
       await recordObservations(keyword, p.products);
       await recordRankObservations(keyword, p.products);
