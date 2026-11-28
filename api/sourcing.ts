@@ -2190,7 +2190,15 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
     // 같은 차단에 세 번 부딪힐 뿐이라, 3·6·9초로 벌려 네 번 부른다.
     // 검색 화면은 보통 10초 안에 온다. 한 번에 60초씩 기다리면 막힌 호출 하나가 화면을
     // 통째로 붙든다 — 20초에 끊고 다시 부른다.
-    const result = await fetchViaUnlocker(url, 2, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 2000, 20_000);
+    let result = await fetchViaUnlocker(url, 1, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 2000, 20_000);
+    // 60개짜리 주소가 빈 응답이면, 사람이 검색창에 쳤을 때의 주소(36개)로 한 번 더 부른다.
+    // 쿠팡이 정렬·개수를 붙인 주소만 골라 막는 것인지 가려내려는 것이기도 하다 — 어느 쪽이 통했는지 남긴다.
+    if (!result.ok) {
+      const plain = `https://www.coupang.com/np/search?component=&q=${encodeURIComponent(keyword)}&channel=user`;
+      const second = await fetchViaUnlocker(plain, 0, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 2000, 25_000);
+      console.warn("[소싱] 기본 주소로 다시 시도", { keyword, firstError: String(result.error ?? "").slice(0, 80), plainOk: second.ok, plainLen: second.html?.length ?? 0, plainError: String(second.error ?? "").slice(0, 80) });
+      if (second.ok) result = second;
+    }
     if (result.ok) {
       const p = parseCoupangSearch(result.html!);
       parseDebug = p.diagnostics;
