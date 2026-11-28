@@ -79,12 +79,25 @@ export function TagAI() {
           lists.forEach(l => groups.push(l.filter(related)));
         };
         await round(seeds);
-        // 모자라면 방금 나온 검색어로 한 번 더 묻는다 (쿠팡 검색창에서 이어 치는 것과 같다)
-        let tags = cleanTags(mixed(), WANT);
-        if (tags.length > 0 && tags.length < WANT) { await round(tags.slice(0, 6)); tags = cleanTags(mixed(), WANT); }
-        if (tags.length > 0) {
+        // 후보를 넉넉히 모은다 — 관계없는 것을 걸러 내고도 30개가 남게. 모자라면 나온 검색어로 한 번 더 묻는다
+        const POOL = 60;
+        let pool = cleanTags(mixed(), POOL);
+        if (pool.length > 0 && pool.length < POOL) { await round(pool.slice(0, 6)); pool = cleanTags(mixed(), POOL); }
+        if (pool.length > 0) {
+          // 자동완성은 '남자 라운드넥 가디건'·'…잠옷'처럼 다른 품목도 이어 붙인다 — 이 상품과 관계없는 것은 뺀다
+          let kept = pool, removed = 0, filtered = false;
+          try {
+            const f = await coupangApi.tagFilter({ name: name.trim(), candidates: pool });
+            const keepSet = new Set(f.kept.map(norm));
+            kept = pool.filter(t => keepSet.has(norm(t)));
+            removed = pool.length - kept.length; filtered = f.filtered;
+            if (kept.length === 0) { kept = pool; removed = 0; filtered = false; }
+          } catch { /* 거르기에 실패하면 그대로 보여준다 */ }
+          const tags = kept.slice(0, WANT);
           setTags(tags);
-          setNote({ ok: true, text: `${tags.length}개 · 모두 쿠팡 자동완성 (검색한 말: ${seeds.join(', ')})${tags.length < WANT ? ` · 쿠팡이 추천한 검색어가 ${tags.length}개뿐입니다` : ''}` });
+          setNote({ ok: true, text: `${tags.length}개 · 모두 쿠팡 자동완성 (검색한 말: ${seeds.join(', ')})`
+            + (filtered ? ` · 상품과 관계없는 검색어 ${removed}개는 뺐습니다` : ' · 관계없는 검색어를 거르지 못해 그대로 보여드립니다')
+            + (tags.length < WANT ? ` · 남은 검색어가 ${tags.length}개뿐입니다` : '') });
           return;
         }
       } else if (!ext) why = 'noext';
