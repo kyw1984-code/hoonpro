@@ -3,6 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { ExtStatus } from './components/ExtStatus';
+import { coupangExtReset } from './lib/hoonproExt';
+
+// 주소에 ?coupang-reset=1 이 붙어 있으면 쿠팡 수집의 쉬는 시간 기록을 지우고 그 표시를 주소에서 뗀다
+if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('coupang-reset') === '1') {
+  coupangExtReset();
+  const u = new URL(window.location.href); u.searchParams.delete('coupang-reset');
+  window.history.replaceState(null, '', u.toString());
+}
 import { TagAI } from './components/Tag/TagAI';
 import { ExtInstallGuideHost } from './components/ExtInstallGuide';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
