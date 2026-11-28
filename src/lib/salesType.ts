@@ -54,3 +54,21 @@ export function salesTypeMix<T extends { productId: string; isAd: boolean; organ
   share.ad = Math.max(0, 100 - share.organic - share.mixed);
   return { basis: bySales ? 'sales' : 'count', total: bySales ? known.length : products.length, share };
 }
+
+/**
+ * 검색 화면의 노출 비중 (추정) — 광고 자리가 가져가는 눈길의 몫.
+ *
+ * 상품 수로 세면 광고는 50여 개 중 10개 안팎(약 17%)이지만, 광고는 1·2위 같은
+ * 맨 윗자리에 몰려 있어 실제로 보이는 몫은 훨씬 크다. 쿠팡 인사이트가 보여주는
+ * 값(광고 노출 50%대)도 노출 횟수 기준이다. 그래서 자리마다 1/순위의 무게를 주어
+ * 윗자리일수록 많이 보인다고 보고 센다. 실제 키워드 12개로 견줘 보니 35~51%가 나왔다.
+ * 노출 횟수를 직접 아는 것은 아니므로 추정이다.
+ */
+export function exposureMix<T extends { rank: number; isAd: boolean }>(products: T[]): { search: number; ad: number; adSlots: number; total: number } | null {
+  const ranked = products.filter(p => p.rank > 0);
+  if (ranked.length === 0) return null;
+  let ad = 0, all = 0;
+  for (const p of ranked) { const w = 1 / p.rank; all += w; if (p.isAd) ad += w; }
+  const adPct = Math.round((ad / all) * 100);
+  return { search: 100 - adPct, ad: adPct, adSlots: ranked.filter(p => p.isAd).length, total: ranked.length };
+}

@@ -11,7 +11,7 @@
 import { useMemo, useState } from 'react';
 import { Star } from 'lucide-react';
 import { conversionRate } from '../../lib/wingStats';
-import { SALES_TYPE, salesTypeMix, salesTypeOf, type SalesType } from '../../lib/salesType';
+import { SALES_TYPE, exposureMix, salesTypeOf } from '../../lib/salesType';
 import type { WingStat } from './WingStats';
 
 interface Row {
@@ -26,17 +26,13 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: 'rank', label: '쿠팡 순위' }, { key: 'revenue', label: '매출 (원)' }, { key: 'pv', label: '클릭' }, { key: 'sales', label: '판매량' },
   { key: 'cvr', label: '전환율' },
 ];
-const TYPES: SalesType[] = ['organic', 'mixed', 'ad'];
-const TYPE_COLOR: Record<SalesType, string> = { organic: 'var(--color-positive)', mixed: 'var(--color-caution)', ad: 'var(--color-critical)' };
 const DELIVERY_LABEL: Record<Row['deliveryType'], string> = { rocket: '로켓배송', jet: '판매자로켓', general: '일반배송' };
 
 /** 12,345 → 1.23만 — 큰 숫자를 한눈에 */
 const short = (n: number) => (n >= 100_000_000 ? `${(n / 100_000_000).toFixed(2)}억` : n >= 1_000_000 ? `${Math.round(n / 10_000).toLocaleString()}만` : n >= 10_000 ? `${(n / 10_000).toFixed(2)}만` : n.toLocaleString());
 
-function Donut({ share }: { share: Record<SalesType, number> }) {
-  let at = 0;
-  const stops = TYPES.map(t => { const from = at; at += share[t]; return `${TYPE_COLOR[t]} ${from}% ${at}%`; }).join(', ');
-  return <div aria-hidden className="h-[76px] w-[76px] shrink-0 rounded-full" style={{ background: `conic-gradient(${stops})` }} />;
+function Donut({ search, ad }: { search: number; ad: number }) {
+  return <div aria-hidden className="h-[76px] w-[76px] shrink-0 rounded-full" style={{ background: `conic-gradient(var(--color-positive) 0% ${search}%, var(--color-critical) ${search}% ${search + ad}%)` }} />;
 }
 
 export function KeywordInsight<T extends Row>({ keyword, products, stats, keywords, volume, onCalc, onReview, onKeyword }: {
@@ -69,7 +65,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
   const totalSales = known.reduce((a, p) => a + (stats[p.productId].sales28 || 0), 0);
   const totalRevenue = known.reduce((a, p) => a + (stats[p.productId].sales28 || 0) * p.productPrice, 0);
   // 판매 데이터를 받은 뒤에만 비중을 보여준다 (소싱AI 위쪽 카드와 같은 기준)
-  const mix = known.length * 2 >= products.length ? salesTypeMix(products, p => stats[p.productId]?.sales28) : null;
+  const mix = known.length * 2 >= products.length ? exposureMix(products) : null;
   const topKeywords = useMemo(() => [...keywords].sort((a, b) => b.monthlyVolume - a.monthlyVolume).slice(0, 30), [keywords]);
 
   const stat = (label: string, v: string, sub?: string) => (
@@ -101,16 +97,16 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
           {stat('클릭', known.length ? short(totalPv) : '—', known.length ? `상품 ${known.length}개 합계` : '판매 데이터 필요')}
           {stat('매출', known.length ? `${short(totalRevenue)}원` : '—', known.length ? `판매 ${totalSales.toLocaleString()}개` : '판매 데이터 필요')}
           <div className="col-span-2 flex items-center gap-3 border-t border-line bg-accent-soft/60 px-4 py-3 sm:col-span-1 sm:border-t-0">
-            {mix && <Donut share={mix.share} />}
+            {mix && <Donut search={mix.search} ad={mix.ad} />}
             <div className="text-[11.5px] leading-relaxed">
-              <p className="mb-0.5 font-semibold text-ink">검색 · 광고 비중 <span className="font-normal text-ink-3">(추정)</span></p>
-              {mix && TYPES.map(t => (
-                <p key={t} className="whitespace-nowrap text-ink-2">
-                  <i className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: TYPE_COLOR[t] }} />
-                  {SALES_TYPE[t].label} <b className="ml-1 tabular-nums text-ink">{mix.share[t]}%</b>
-                </p>
-              ))}
-              {mix && <p className="text-[10.5px] text-ink-3">{mix.basis === 'sales' ? '판매량 기준' : '상품 수 기준'}</p>}
+              <p className="mb-0.5 font-semibold text-ink">검색 · 광고 노출 비중 <span className="font-normal text-ink-3">(추정)</span></p>
+              {mix && (
+                <>
+                  <p className="whitespace-nowrap text-ink-2"><i className="mr-1.5 inline-block h-2 w-2 rounded-full bg-positive" />검색 <b className="ml-1 tabular-nums text-ink">{mix.search}%</b></p>
+                  <p className="whitespace-nowrap text-ink-2"><i className="mr-1.5 inline-block h-2 w-2 rounded-full bg-critical" />광고 <b className="ml-1 tabular-nums text-ink">{mix.ad}%</b></p>
+                  <p className="text-[10.5px] text-ink-3">광고 자리 {mix.adSlots}개 · 윗자리 가중</p>
+                </>
+              )}
               {!mix && <p className="max-w-[190px] text-ink-3">위 [데이터 가져오기]를 누르면 표시됩니다.</p>}
             </div>
           </div>
@@ -210,7 +206,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
         </div>
       )}
       <p className="mt-3 text-[11px] leading-relaxed text-ink-3">
-        클릭·판매량·매출은 쿠팡 윙의 최근 28일 값이고, 검색량은 네이버 기준입니다. 검색·광고 비중은 검색 노출 자리로 가른 추정입니다. 쿠팡의 검색어 노출 수와 클릭률은 유료 데이터라 포함되지 않습니다.
+        클릭·판매량·매출은 쿠팡 윙의 최근 28일 값이고, 검색량은 네이버 기준입니다. 검색·광고 노출 비중은 검색 화면의 광고 자리에 윗자리일수록 큰 무게를 주어 계산한 추정입니다. 쿠팡의 검색어 노출 수와 클릭률은 유료 데이터라 포함되지 않습니다.
       </p>
     </div>
   );

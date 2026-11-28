@@ -25,7 +25,7 @@ import { KeywordInsight } from './Sourcing/KeywordInsight';
 import { ExtInstallBanner } from './Sourcing/ExtInstallBanner';
 import { extensionVersion, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
 import { CategoryMix } from './Sourcing/CategoryMix';
-import { SALES_TYPE, salesTypeMix, salesTypeOf, type SalesType } from '../lib/salesType';
+import { SALES_TYPE, exposureMix, salesTypeOf } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
 
 /** 중달이(1688 소싱처) 가입 시 넣는 훈프로 추천인 코드 */
@@ -591,7 +591,8 @@ export function SourcingFinder() {
   // 광고로 파는 시장인지 — 판매량을 알면 판매량 기준, 모르면 상품 수 기준 (추정)
   // [데이터 가져오기]로 판매 데이터를 받은 뒤에만 보여준다 — 받기 전에는 근거가 노출 자리뿐이라 숫자가 앞서 나간다
   const hasSalesData = displayProducts.length > 0 && displayProducts.filter(p => wingStats[p.productId]).length * 2 >= displayProducts.length;
-  const typeMix = hasSalesData ? salesTypeMix(displayProducts, p => wingStats[p.productId]?.sales28) : null;
+  // 필터(브랜드 제외·가격)와 상관없이 검색 화면 전체로 센다 — 필터가 광고 자리를 빼면 비중이 달라진다
+  const typeMix = hasSalesData ? exposureMix(products) : null;
   const shownCategories = displayProducts.map(p => wingStats[p.productId]?.category).filter((c): c is string => !!c);
   const shownPrices = displayProducts.map(p => p.productPrice).filter(v => v > 0);
   const shownPrice = shownPrices.length > 0
@@ -1330,18 +1331,16 @@ export function SourcingFinder() {
                   <WingStatsBar keyword={activeKeyword ?? ''} products={displayProducts} stats={wingStats} view={productView} onView={changeProductView} onSaved={() => void reloadWingStats()} />
                   {typeMix && productView !== 'rank' && (
                     <div className="mb-4 rounded-card border border-line bg-paper p-4">
-                      <p className="mb-2 text-[12.5px] font-semibold text-ink">검색 · 광고 판매 비중 <span className="font-normal text-ink-3">(추정)</span></p>
+                      <p className="mb-2 text-[12.5px] font-semibold text-ink">검색 · 광고 노출 비중 <span className="font-normal text-ink-3">(추정)</span></p>
                       <div className="mb-2 flex h-3 w-full overflow-hidden rounded-full bg-line">
-                        {(['organic', 'mixed', 'ad'] as SalesType[]).map(t => (
-                          <div key={t} style={{ width: `${typeMix.share[t]}%` }} className={`h-full ${SALES_TYPE[t].bar}`} />
-                        ))}
+                        <div style={{ width: `${typeMix.search}%` }} className="h-full bg-positive" />
+                        <div style={{ width: `${typeMix.ad}%` }} className="h-full bg-critical" />
                       </div>
                       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] font-semibold">
-                        <span className="text-positive">검색 {typeMix.share.organic}%</span>
-                        <span className="text-caution">혼합 {typeMix.share.mixed}%</span>
-                        <span className="text-critical">광고 의존 {typeMix.share.ad}%</span>
+                        <span className="text-positive">검색 {typeMix.search}%</span>
+                        <span className="text-critical">광고 {typeMix.ad}%</span>
                         <span className="ml-auto text-[11px] font-normal text-ink-3">
-                          {typeMix.basis === 'sales' ? `판매량 기준 · 상품 ${typeMix.total}개` : `상품 수 기준 · ${typeMix.total}개`} · 검색 노출 자리로 가른 추정치
+                          상위 {typeMix.total}개 중 광고 자리 {typeMix.adSlots}개 · 윗자리일수록 많이 보인다고 보고 계산한 추정치
                         </span>
                       </div>
                     </div>
