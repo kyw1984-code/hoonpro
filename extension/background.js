@@ -171,6 +171,8 @@ async function searchInTab(url, why, backWindowId) {
         } });
         const r = res && res.result;
         if (r && looksLikeSearch(r.html)) return r.html;
+        // 쿠팡이 막은 화면이면 더 두드리지 않는다 — 다시 읽을수록 차단이 길어진다
+        if (r && /사용권한이 없습니다|Access Denied/i.test(r.text + ' ' + r.title)) { why.push('blocked'); return null; }
         // 화면 제목만 남긴다 — 확인 화면인지 거절 화면인지 가리려고 (내용은 남기지 않는다)
         last = 'len=' + (r && typeof r.html === 'string' ? r.html.length : 'none') + ' title=' + String((r && r.title) || '').slice(0, 20) + ' a=' + (r ? r.links : '') + ' f=' + (r ? r.frames : '') + ' text=' + String((r && r.text) || '');
       } catch (e) { last = 'script:' + String((e && e.message) || e).slice(0, 60); }
@@ -197,17 +199,10 @@ chrome.runtime.onConnect.addListener(port => {
     const why = [];
     try {
       let html = null;
-      // 바로 읽기는 8초만 기다린다. 쿠팡이 대답 없이 붙들면 탭 방식까지 못 가고 시간이 다 간다
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-      try {
-        const res = await fetch(url, { credentials: 'include', cache: 'no-store', headers: { accept: 'text/html,application/xhtml+xml' }, signal: ctrl.signal });
-        if (res.ok) { const t = await res.text(); if (looksLikeSearch(t)) html = t; else why.push('direct:len=' + t.length); }
-        else why.push('direct:' + res.status);
-      } catch (e) { why.push('direct:' + (e && e.name === 'AbortError' ? 'timeout' : 'fail')); }
-      finally { clearTimeout(timer); }
-      let mode = 'direct';
-      if (!html) { mode = 'tab'; html = await searchInTab(url, why, port.sender && port.sender.tab ? port.sender.tab.windowId : null); }
+      // 화면 없이 바로 부르는 요청은 쿠팡이 늘 거절(403)했고, 거절이 쌓이면 그 인터넷 주소가
+      // 통째로 막힌다 (실제로 겪었다). 사람이 여는 것과 같은 방식, 창으로만 읽는다.
+      const mode = 'tab';
+      html = await searchInTab(url, why, port.sender && port.sender.tab ? port.sender.tab.windowId : null);
       if (!html) return send({ kind: 'error', message: '쿠팡 검색 화면을 읽지 못했습니다.', reason: why.join(',') });
       send({ kind: 'done', html, mode, reason: why.join(',') });
     } catch (e) {
@@ -243,15 +238,10 @@ chrome.runtime.onConnect.addListener(port => {
       finally { clearTimeout(timer); }
     };
     try {
-      // 첫 쪽이 되면 나머지도 같은 길로 한꺼번에
-      const first = await getDirect(urls[0]);
-      let pages = [], mode = 'direct';
-      if (first) {
-        const rest = await Promise.all(urls.slice(1).map(getDirect));
-        pages = [first].concat(rest.filter(Boolean));
-      } else if (referer) {
-        mode = 'tab';
-        const aside = await openAside(referer);
+      // 화면 없이 바로 부르면 쿠팡이 거절하고 차단이 쌓인다 — 상품 화면을 열어 그 안에서 읽는다
+      let pages = [], mode = 'tab';
+      if (referer) {
+        const aside = await openAside(referer, true);
         const tab = { id: aside.tabId };
         try {
           await waitLoaded(tab.id, 12000);
