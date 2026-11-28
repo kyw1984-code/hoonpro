@@ -81,15 +81,16 @@ export function base64ToBuffer(b64: string): ArrayBuffer {
 export const EXT_STORE_URL = 'https://chromewebstore.google.com/search/%EC%87%BC%ED%81%AC%ED%8A%B8%EB%A6%ACAI';
 export const WING_URL = 'https://wing.coupang.com/';
 export const ADS_URL = 'https://advertising.coupang.com/';
+export const SHOP_URL = 'https://www.coupang.com/';
 
 /** 윙·광고센터 로그인 여부. 확장이 없거나 옛 버전(1.1.3 이하)이면 null — 알 수 없다 */
-export function getExtLoginStatus(ms = 6000): Promise<{ wing: boolean; ads: boolean } | null> {
+export function getExtLoginStatus(ms = 6000): Promise<{ wing: boolean; ads: boolean; shop: boolean | null } | null> {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return new Promise(resolve => {
     const onMsg = (ev: MessageEvent) => {
       const d = ev.data;
       if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId || d.kind !== 'status') return;
-      cleanup(); resolve({ wing: Boolean(d.wing), ads: Boolean(d.ads) });
+      cleanup(); resolve({ wing: Boolean(d.wing), ads: Boolean(d.ads), shop: typeof d.shop === 'boolean' ? d.shop : null });
     };
     const timer = setTimeout(() => { cleanup(); resolve(null); }, ms);
     const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
@@ -182,8 +183,9 @@ export function runWingInsightViaExtension(onProgress: (step: string) => void): 
  * 1.2.0~1.3.2는 화면 없이 바로 부르는 요청을 먼저 보냈고, 쿠팡이 그걸 늘 거절했다.
  * 거절이 쌓여 사용자의 인터넷 주소가 쿠팡에서 통째로 막힌 일이 있었다. 그 버전들에는
  * 쿠팡 수집을 아예 맡기지 않는다 — 스토어에 옛 버전이 승인돼 깔리더라도 요청이 나가지 않는다.
+ * 1.3.3은 쿠팡 창을 띄웠다 닫는 방식이라 쓰지 않는다. 1.3.4부터는 열려 있는 쿠팡 탭 안에서 조용히 읽는다.
  */
-export const EXT_COUPANG_MIN = '1.3.3';
+export const EXT_COUPANG_MIN = '1.3.4';
 
 /**
  * 쿠팡 수집을 확장프로그램에 맡겨도 되는 때인가 — 사용자의 인터넷 주소가 다시 막히지 않게 아낀다.
