@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { ExtStatus } from './components/ExtStatus';
+import { TagAI } from './components/Tag/TagAI';
 import { ExtInstallGuideHost } from './components/ExtInstallGuide';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
 import { SourcingFinder } from './components/SourcingFinder';
@@ -22,7 +23,7 @@ import { WingCancelReceiver } from './components/Coupang/WingCancelReceiver';
 import { AskHoonpro } from './components/QA/AskHoonpro';
 import { HomeDashboard } from './components/Home/HomeDashboard';
 import { CoupangDashboard } from './components/Coupang/CoupangDashboard';
-import { Home, FolderOpen, Image as ImageIcon, BarChart3, LogOut, ShieldCheck, Zap, TrendingUp, ListOrdered, MessageSquareText, MessageCircleQuestion, CreditCard, Lock, ShoppingBag, Loader2, LayoutTemplate, PackagePlus, Menu, X, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Home, FolderOpen, Image as ImageIcon, BarChart3, LogOut, ShieldCheck, Zap, TrendingUp, ListOrdered, MessageSquareText, MessageCircleQuestion, CreditCard, Lock, ShoppingBag, Loader2, LayoutTemplate, PackagePlus, Tags, Menu, X, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { getUser, getToken, removeToken, type AuthUser } from './lib/auth';
 import { fetchBillingStatus, type BillingStatus } from './lib/billing';
 
@@ -55,7 +56,7 @@ function TabLoading() {
   );
 }
 
-type Tab = 'home' | 'works' | 'thumbnail' | 'detail' | 'listing' | 'sourcing' | 'ranktracker' | 'review' | 'analyzer' | 'coupang' | 'qa' | 'billing' | 'admin';
+type Tab = 'home' | 'works' | 'thumbnail' | 'detail' | 'listing' | 'tag' | 'sourcing' | 'ranktracker' | 'review' | 'analyzer' | 'coupang' | 'qa' | 'billing' | 'admin';
 
 type TabDef = { id: Tab; label: string; icon: typeof ImageIcon };
 
@@ -64,6 +65,7 @@ const TABS: TabDef[] = [
   { id: 'thumbnail', label: '썸네일 제작', icon: ImageIcon },
   { id: 'detail', label: '상세페이지 제작', icon: LayoutTemplate },
   { id: 'listing', label: '상품등록AI', icon: PackagePlus },
+  { id: 'tag', label: '태그AI', icon: Tags },
   { id: 'sourcing', label: '소싱AI', icon: TrendingUp },
   { id: 'ranktracker', label: '순위추적AI', icon: ListOrdered },
   { id: 'review', label: '리뷰 분석AI', icon: MessageSquareText },
@@ -127,7 +129,7 @@ const applyTabOrder = (order: string[] | null): TabDef[] => {
 const TAB_GROUPS: { label: string | null; ids: Tab[] }[] = [
   { label: null, ids: ['home'] },
   { label: '상품 찾기', ids: ['sourcing', 'ranktracker', 'review'] },
-  { label: '만들고 등록하기', ids: ['listing', 'detail', 'thumbnail'] },
+  { label: '만들고 등록하기', ids: ['listing', 'tag', 'detail', 'thumbnail'] },
   { label: '판매 관리', ids: ['coupang', 'analyzer'] },
   { label: '도움', ids: ['qa', 'works'] },
 ];
@@ -582,6 +584,7 @@ export default function App() {
               {shownTab === 'thumbnail' && <ThumbnailGenerator />}
               {shownTab === 'detail' && <DetailPlanner />}
               {shownTab === 'listing' && <Listing />}
+              {shownTab === 'tag' && <TagAI />}
               {shownTab === 'sourcing' && <SourcingFinder />}
               {shownTab === 'ranktracker' && <RankTracker />}
               {shownTab === 'review' && <ReviewAnalyzer />}

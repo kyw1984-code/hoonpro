@@ -518,7 +518,7 @@ const DEFAULTS = { imageModel: 'gpt-image-2', imageQuality: 'high', aiIntegrated
 // 탭 순서 설정에 허용되는 탭 id (App.tsx TABS와 일치해야 함)
 // App.tsx의 TABS, lib/feature-gate.ts의 FeatureTab과 같은 목록이어야 한다.
 // (coupang이 빠져 있어 쿠팡 탭은 순서를 바꿀 수 없었다 — 추가했다)
-const TAB_IDS = ['home', 'thumbnail', 'detail', 'listing', 'sourcing', 'ranktracker', 'review', 'analyzer', 'coupang', 'qa', 'works'];
+const TAB_IDS = ['home', 'thumbnail', 'detail', 'listing', 'tag', 'sourcing', 'ranktracker', 'review', 'analyzer', 'coupang', 'qa', 'works'];
 // 탭 안의 기능·홈 카드 — 숨김만 되고 순서는 없다 (lib/feature-gate.ts FEATURE_IDS와 같아야 한다)
 const FEATURE_IDS = ['coupang.health', 'coupang.hours', 'home.movers', 'home.goals', 'ranktracker.changes', 'coupang.experiments', 'coupang.purchases'];
 const HIDEABLE_IDS = [...TAB_IDS, ...FEATURE_IDS];

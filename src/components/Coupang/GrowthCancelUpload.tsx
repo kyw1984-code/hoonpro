@@ -6,8 +6,10 @@
  * '총 취소된 상품수·총 취소 금액'이 있어, 그 값을 그 날짜의 그로스 매출에서 뺀다.
  * 파일에 날짜가 없으므로 어느 날짜 파일인지는 여기서 고른다.
  */
+import { base64ToBuffer, runWingInsightViaExtension, versionAtLeast, waitForExtension } from '../../lib/hoonproExt';
+import { dateFromHint } from '../../lib/insightFile';
 import { useEffect, useRef, useState } from 'react';
-import { BookmarkPlus, Check, Copy, Loader2, Upload } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, Loader2, Upload, Zap } from 'lucide-react';
 import { coupangApi } from '../../lib/coupang';
 import { parseInsightBuffer } from '../../lib/insightFile';
 import { WING_INSIGHT_PATH, WING_ORIGIN, buildWingBookmarklet } from '../../lib/wingCollector';
@@ -31,6 +33,42 @@ export function GrowthCancelUpload({ onDone }: { onDone: () => void | Promise<vo
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setMsg('복사하지 못했습니다. 즐겨찾기 버튼을 직접 끌어다 놓아주세요.');
+    }
+  };
+
+  // 쇼크트리AI 확장프로그램(1.3.0+)이 있으면 즐겨찾기 없이 버튼으로 한다
+  const [ext, setExt] = useState<string | null>(null);
+  const [extStep, setExtStep] = useState<string | null>(null);
+  useEffect(() => { void waitForExtension().then(setExt); }, []);
+  const canExt = versionAtLeast(ext, '1.3.0');
+  const fetchViaExtension = async () => {
+    if (busy || extStep) return;
+    setMsg(null);
+    setExtStep('윙을 여는 중...');
+    try {
+      const got = await runWingInsightViaExtension(step => setExtStep(step));
+      // 윙이 부른 주소의 경로만 남긴다 (값 없음) — 다음 판에 [다운로드] 없이 바로 부르기 위한 단서
+      void coupangApi.wingCapture({ page: 'extension', ok: true, requests: got.requests }).catch(() => { /* 진단용 */ });
+      setExtStep('파일을 읽는 중...');
+      const rows = await parseInsightBuffer(base64ToBuffer(got.base64));
+      if (rows.length === 0) throw new Error('받은 파일에 로켓그로스 줄이 없습니다. 판매분석의 옵션별 파일이 맞는지 확인해주세요.');
+      // 파일 주소에 날짜가 있으면 그 날짜로, 없으면 위에서 고른 날짜로 반영한다
+      const d = dateFromHint(got.url) ?? date;
+      setDate(d);
+      setExtStep('취소를 매출에 반영하는 중...');
+      const r = await coupangApi.growthCancelUpload({ date: d, rows });
+      setMsg(
+        `${r.date} 그로스 ${r.matched}개 옵션에 취소 ${r.cancelQty.toLocaleString('ko-KR')}개 · ${r.cancelAmount.toLocaleString('ko-KR')}원을 뺐습니다.` +
+          (r.fileGross !== r.ourGross
+            ? ` 파일의 총 판매수 ${r.fileGross}개, 우리 결제 수량 ${r.ourGross}개 — 다르면 날짜가 다르거나 아직 수집 전입니다. 날짜가 틀렸다면 위에서 날짜를 고쳐 파일을 직접 올려주세요.`
+            : ` 총 판매수 ${r.fileGross}개가 우리 결제 수량과 일치합니다.`),
+      );
+      await onDone();
+    } catch (e: any) {
+      if (Array.isArray(e?.requests) && e.requests.length) void coupangApi.wingCapture({ page: 'extension', ok: false, requests: e.requests }).catch(() => { /* 진단용 */ });
+      setMsg(e?.message ?? '가져오지 못했습니다.');
+    } finally {
+      setExtStep(null);
     }
   };
 
@@ -90,8 +128,25 @@ export function GrowthCancelUpload({ onDone }: { onDone: () => void | Promise<vo
       </div>
       {msg && <p className="mt-2 text-[11.5px] text-ink-2">{msg}</p>}
 
+      {canExt && (
+        <div className="mt-3 border-t border-line/60 pt-3">
+          <p className="text-[12px] font-semibold text-ink">버튼으로 가져오기 — 쇼크트리AI 확장프로그램</p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">
+            버튼을 누르면 윙 비즈니스 인사이트가 열립니다. 판매분석에서 날짜를 고르고 [다운로드]만 누르면 파일이 바로 넘어와 반영됩니다. 파일 주소에 날짜가 없으면 위 "파일의 날짜"로 반영합니다.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => void fetchViaExtension()} disabled={busy || !!extStep}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-control bg-accent px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60">
+              {extStep ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+              {extStep ? '진행 중' : '윙 판매분석에서 가져오기'}
+            </button>
+            {extStep && <span className="text-[11.5px] text-ink-2">{extStep}</span>}
+          </div>
+        </div>
+      )}
+
       <div className="mt-3 border-t border-line/60 pt-3">
-        <p className="text-[12px] font-semibold text-ink">한 번 클릭으로 — 윙 즐겨찾기</p>
+        <p className="text-[12px] font-semibold text-ink">{canExt ? '또는 윙 즐겨찾기로' : '한 번 클릭으로 — 윙 즐겨찾기'}</p>
         <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">
           아래 버튼을 즐겨찾기 바에 한 번 끌어다 놓으세요. 이후 윙 판매분석에서 그 즐겨찾기를 누르고 평소처럼 날짜를 골라 [다운로드]를
           누르면, 파일이 훈프로로 바로 넘어와 취소가 반영됩니다. 로그인 정보는 어디에도 저장되지 않습니다.

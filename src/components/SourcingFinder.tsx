@@ -23,7 +23,7 @@ import { SaveToWorksButton } from './SaveToWorks';
 import { useWingStats, WingStatLine, WingStatsBar, type ProductView } from './Sourcing/WingStats';
 import { KeywordInsight } from './Sourcing/KeywordInsight';
 import { ExtInstallBanner } from './Sourcing/ExtInstallBanner';
-import { extensionVersion, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
+import { extensionVersion, runCoupangReviewsViaExtension, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, exposureMix, salesTypeOf } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
@@ -402,13 +402,31 @@ export function SourcingFinder() {
     setReviewData(null);
     setReviewLoading(true);
     try {
-      const res = await fetch(
-        // 상품번호만 보내면 서버가 대표 옵션의 리뷰를 찾는다. 검색에서 받은
-        // 주소에는 옵션 번호가 들어 있어, 있으면 그대로 넘긴다.
-        `/api/sourcing?type=reviews&product=${encodeURIComponent(p.productUrl || p.productId)}&name=${encodeURIComponent(p.productName.slice(0, 100))}`,
-        { headers: authHeaders() },
-      );
-      const data = await safeJson(res);
+      // 상품번호만 보내면 서버가 대표 옵션의 리뷰를 찾는다. 검색에서 받은
+      // 주소에는 옵션 번호가 들어 있어, 있으면 그대로 넘긴다.
+      let url = `/api/sourcing?type=reviews&product=${encodeURIComponent(p.productUrl || p.productId)}&name=${encodeURIComponent(p.productName.slice(0, 100))}`;
+      // 확장프로그램(1.3.0+)이 있으면 내 크롬으로 리뷰를 읽어 보낸다 — 서버 수집은 리뷰가 많은
+      // 상품에서 1~2분 걸리고 자주 막힌다. 못 읽으면 예전처럼 서버가 수집한다.
+      let res: Response | null = null;
+      let data: any = null;
+      if (versionAtLeast(extensionVersion(), '1.3.0')) {
+        res = await fetch(`${url}&browser=1`, { headers: authHeaders() });
+        data = await safeJson(res);
+        if (res.ok && data?.needPages && Array.isArray(data.urls)) {
+          const got = await runCoupangReviewsViaExtension(data.urls, String(data.referer || ''));
+          res = null;
+          if (got.pages.length > 0) {
+            res = await fetch(url, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: got.pages }) });
+            data = await safeJson(res);
+          } else {
+            url = `${url}&ext=${encodeURIComponent(`${extensionVersion()}:${got.reason}`.slice(0, 160))}`;
+          }
+        }
+      }
+      if (!res) {
+        res = await fetch(url, { headers: authHeaders() });
+        data = await safeJson(res);
+      }
       setReviewData(data);
       if (typeof data.remaining === 'number') {
         window.dispatchEvent(new CustomEvent('usage-updated', { detail: { remaining: data.remaining } }));
