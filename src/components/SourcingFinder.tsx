@@ -22,6 +22,7 @@ import { ReviewSummaryView, SaveReviewButton, safeJson } from './ReviewAnalyzer'
 import { SaveToWorksButton } from './SaveToWorks';
 import { useWingStats, WingStatLine, WingStatsBar, type ProductView } from './Sourcing/WingStats';
 import { KeywordInsight } from './Sourcing/KeywordInsight';
+import { ExtInstallBanner } from './Sourcing/ExtInstallBanner';
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, salesTypeMix, salesTypeOf, type SalesType } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
@@ -680,6 +681,8 @@ export function SourcingFinder() {
             </button>
           </div>
         </div>
+
+        <ExtInstallBanner />
 
         {/* 주간 소싱 브리핑 — 다음 달 시즌 키워드 중 기회점수 상위 */}
         {briefing?.items?.length > 0 && (
