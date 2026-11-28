@@ -134,7 +134,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000): Prom
  */
 export const EXT_VIA_STORE = false;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.3.6';
+export const EXT_FILE_VERSION = '1.3.7';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -260,7 +260,7 @@ export function coupangExtEnabled(): boolean {
 }
 
 /** 쿠팡 자동완성을 확장프로그램으로 읽을 수 있는 최소 버전 */
-export const EXT_AUTOCOMPLETE_MIN = '1.3.6';
+export const EXT_AUTOCOMPLETE_MIN = '1.3.7';
 
 /** 확장에게 쿠팡 자동완성을 읽어 오게 한다. items는 검색어별 응답 원문, 못 읽으면 빈 배열 */
 export function runCoupangAutocompleteViaExtension(keywords: string[], ms = 30_000): Promise<{ items: { keyword: string; text: string }[]; reason: string }> {

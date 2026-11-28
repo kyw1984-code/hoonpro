@@ -269,6 +269,39 @@ chrome.runtime.onConnect.addListener(port => {
 });
 
 // ── 쿠팡 자동완성 (태그AI) ──
+let acTemplate = null; // 알아낸 자동완성 주소 ({K} 자리에 검색어). 서비스 워커가 살아 있는 동안 기억한다
+
+// 쿠팡 탭 안에서 돈다. 검색창에 글자를 넣고, 그 직후 화면이 부른 주소 가운데 그 글자가 든 것을 찾는다.
+// 값은 돌려주지 않고 주소 틀만 돌려준다. 못 찾으면 무엇을 봤는지(경로만) 적어 준다.
+async function hoonproFindAutocomplete(keyword) {
+  var input = document.querySelector('input[name="q"], #headerSearchKeyword, input[type="search"], input[placeholder*="검색"], input[title*="검색"]');
+  if (!input) return { why: 'noinput at=' + location.pathname.slice(0, 30) };
+  var enc = encodeURIComponent(keyword), plus = enc.replace(/%20/g, '+');
+  var before = performance.getEntriesByType('resource').length;
+  var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  var type = function (v) {
+    input.focus(); setter.call(input, v);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: v.slice(-1) || 'Backspace' }));
+  };
+  type(keyword);
+  var hit = null, seen = [];
+  for (var i = 0; i < 16 && !hit; i++) {
+    await new Promise(function (r) { setTimeout(r, 300); });
+    var list = performance.getEntriesByType('resource').slice(before);
+    seen = list.map(function (e) { try { return new URL(e.name).pathname.slice(0, 50); } catch (x) { return ''; } });
+    for (var j = 0; j < list.length; j++) {
+      var n = list[j].name;
+      if (n.indexOf(enc) >= 0) { hit = n.split(enc).join('{K}'); break; }
+      if (n.indexOf(plus) >= 0) { hit = n.split(plus).join('{K}'); break; }
+    }
+  }
+  type(''); input.blur();
+  if (!hit) return { why: 'nohit new=' + seen.length + ' ' + seen.slice(0, 4).join('|') };
+  try { if (new URL(hit.replace('{K}', 'x')).origin !== location.origin) return { why: 'offsite ' + new URL(hit.replace('{K}', 'x')).host }; } catch (e) { return { why: 'badurl' }; }
+  return { template: hit };
+}
+
 // 쿠팡 검색창에 글자를 칠 때 뜨는 추천 검색어를, 열려 있는 쿠팡 탭 안에서 읽는다.
 // 자동완성 주소는 쿠팡이 바꾼 적이 있어 후보를 차례로 두드려 보고, 통하는 것을 나머지에 쓴다.
 chrome.runtime.onConnect.addListener(port => {
@@ -277,31 +310,28 @@ chrome.runtime.onConnect.addListener(port => {
     const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
     const keywords = (Array.isArray(msg.keywords) ? msg.keywords : []).map(k => String(k || '').trim().slice(0, 40)).filter(Boolean).slice(0, 14);
     if (keywords.length === 0) return send({ kind: 'error', reason: 'nokeywords' });
-    const endpoints = [
-      k => SHOP + '/np/search/autoComplete?keyword=' + encodeURIComponent(k),
-      k => SHOP + '/n-api/web-adapter/search/autocomplete?keyword=' + encodeURIComponent(k),
-      k => SHOP + '/np/search/autoComplete?callback=cb&keyword=' + encodeURIComponent(k),
-    ];
     const usable = r => r && r.status === 200 && /^\s*([\[{]|[\w$.]+\s*\()/.test(String(r.text || '')) && String(r.text).length > 20;
     const why = [];
     try {
       const tabId = await shopTab(why);
-      // 첫 검색어로 통하는 주소를 찾는다
-      let ep = -1; const items = [];
-      for (let i = 0; i < endpoints.length && ep < 0; i++) {
-        const [r] = await fetchInShop(tabId, [endpoints[i](keywords[0])]);
-        if (r && isBlockPage(r)) return send({ kind: 'error', reason: why.concat('blocked:' + r.status).join(',') });
-        if (usable(r)) { ep = i; items.push({ keyword: keywords[0], text: String(r.text).slice(0, 20000) }); }
-        else why.push('ep' + i + ':' + (r ? r.status + '/' + String(r.text || '').length : 'none'));
+      // 자동완성 주소를 쿠팡 화면에서 직접 알아낸다. 주소를 짐작해 두드리면 쿠팡이 바꿀 때마다 깨진다
+      // (짐작한 세 주소가 전부 404였다). 검색창에 글자를 넣어 쿠팡 화면이 스스로 부르는 주소를 보고 따라 쓴다.
+      if (!acTemplate) {
+        const [res] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', args: [keywords[0]], func: hoonproFindAutocomplete });
+        const found = res && res.result;
+        if (found && found.template) acTemplate = found.template;
+        else return send({ kind: 'error', reason: why.concat('find:' + String((found && found.why) || 'none').slice(0, 200)).join(',') });
       }
-      if (ep < 0) return send({ kind: 'error', reason: why.join(',') });
-      // 나머지는 조금씩 띄워서 — 사람이 글자를 치는 속도쯤
-      for (const k of keywords.slice(1)) {
-        await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 200)));
-        const [r] = await fetchInShop(tabId, [endpoints[ep](k)]);
-        if (r && isBlockPage(r)) { why.push('blocked-mid'); break; }
-        if (usable(r)) items.push({ keyword: k, text: String(r.text).slice(0, 20000) });
+      const urlOf = k => acTemplate.split('{K}').join(encodeURIComponent(k));
+      const items = []; const ep = 'auto';
+      for (let i = 0; i < keywords.length; i++) {
+        if (i > 0) await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 200)));
+        const [r] = await fetchInShop(tabId, [urlOf(keywords[i])]);
+        if (r && isBlockPage(r)) { why.push('blocked:' + r.status); break; }
+        if (usable(r)) items.push({ keyword: keywords[i], text: String(r.text).slice(0, 20000) });
+        else if (i === 0) { why.push('first:' + (r ? r.status + '/' + String(r.text || '').length : 'none')); acTemplate = null; break; }
       }
+      if (items.length === 0) return send({ kind: 'error', reason: why.join(',') || 'empty' });
       send({ kind: 'done', items, ep, reason: why.join(',') });
     } catch (e) {
       send({ kind: 'error', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
