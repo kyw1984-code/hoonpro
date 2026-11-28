@@ -104,7 +104,7 @@ chrome.runtime.onConnect.addListener(port => {
 
 // ── 로그인 상태 (화면 위 표시등용) ──
 // 첫 화면을 열어 보고 로그인 화면으로 돌려보내는지로 가린다. 로그인 화면은 다른
-// 주소(xauth 등)라 요청이 실패하거나 주소가 바뀐다. 자주 묻지 않게 30초 동안 기억한다.
+// 주소(xauth 등)라 요청이 실패하거나 주소가 바뀐다. 연달아 묻는 것만 막게 5초 동안 기억한다.
 async function loggedIn(base) {
   try {
     const res = await fetch(base + '/', { credentials: 'include', redirect: 'follow', cache: 'no-store' });
@@ -113,12 +113,29 @@ async function loggedIn(base) {
     return u.origin === base && !/login|signin|sso|auth/i.test(u.pathname);
   } catch { return false; }
 }
+// 광고센터는 첫 화면이 다른 주소를 거쳐 돌아오는 경우가 있어 위 방법만으로는 놓친다.
+// 열려 있는 광고센터 탭 → 첫 화면 → 보고서 API 순으로 하나라도 통하면 로그인으로 본다.
+async function adsLoggedIn() {
+  try {
+    const tabs = await chrome.tabs.query({ url: ADS + '/*' });
+    if (tabs.some(t => { try { return !/login|signin/i.test(new URL(t.url).pathname); } catch { return false; } })) return true;
+  } catch { /* 다음 방법으로 */ }
+  if (await loggedIn(ADS)) return true;
+  try {
+    const res = await fetch(ADS + '/marketing-reporting/v2/graphql', {
+      method: 'POST', credentials: 'include', cache: 'no-store',
+      headers: { 'content-type': 'application/json', accept: '*/*' }, body: JSON.stringify({ query: '{__typename}' }),
+    });
+    // 로그인이 풀렸으면 401·403, 로그인돼 있으면 200(또는 질의 오류 400)
+    return res.status === 200 || res.status === 400;
+  } catch { return false; }
+}
 let statusCache = { at: 0, value: null };
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'status') return;
   (async () => {
-    if (!statusCache.value || Date.now() - statusCache.at > 30000) {
-      const [wing, ads] = await Promise.all([loggedIn(WING), loggedIn(ADS)]);
+    if (!statusCache.value || Date.now() - statusCache.at > 5000) {
+      const [wing, ads] = await Promise.all([loggedIn(WING), adsLoggedIn()]);
       statusCache = { at: Date.now(), value: { wing, ads } };
     }
     sendResponse(statusCache.value);
