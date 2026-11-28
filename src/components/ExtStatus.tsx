@@ -7,7 +7,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
-import { ADS_URL, EXT_INSTALL_LINK, EXT_INSTALL_STEPS, EXT_INSTALL_URL, EXT_VIA_STORE, WING_URL, getExtLoginStatus, waitForExtension } from '../lib/hoonproExt';
+import { ExtInstallButton } from './ExtInstallGuide';
+import { ADS_URL, WING_URL, getExtLoginStatus, waitForExtension } from '../lib/hoonproExt';
 
 type State = { ext: string | null; wing: boolean | null; ads: boolean | null };
 
@@ -45,8 +46,8 @@ export function ExtStatus() {
   // 옛 확장(1.1.3 이하)은 로그인 여부를 알려주지 못한다
   const oldExt = !!st.ext && st.wing === null;
   const items = [
-    { key: 'ext', label: '확장프로그램', on: !!st.ext, href: EXT_INSTALL_URL, action: EXT_VIA_STORE ? '설치하기' : '내려받기',
-      off: EXT_INSTALL_STEPS.slice(0, EXT_VIA_STORE ? 1 : 3).join(' → ') + ' 설치한 뒤 이 화면을 새로고침합니다.' },
+    { key: 'ext', label: '확장프로그램', on: !!st.ext, href: '', action: '설치 방법',
+      off: '쇼크트리AI 확장프로그램을 설치하세요. [설치 방법]을 누르면 그림으로 안내합니다.' },
     { key: 'wing', label: '쿠팡윙', on: st.wing === true, href: WING_URL, action: '윙 열기',
       off: oldExt ? '확장프로그램이 새 버전으로 바뀌면 표시됩니다. 지금도 윙에 로그인돼 있으면 가져오기는 됩니다.' : '같은 크롬에서 wing.coupang.com에 로그인하세요. 경쟁 상품 판매 데이터를 가져올 때 필요합니다.' },
     { key: 'ads', label: '광고센터', on: st.ads === true, href: ADS_URL, action: '광고센터 열기',
@@ -85,8 +86,13 @@ export function ExtStatus() {
                   <p className="text-[12.5px] font-semibold text-ink">{n + 1}. {i.label} <span className={`ml-1 text-[11px] font-medium ${i.on ? 'text-positive' : 'text-ink-3'}`}>{i.on ? '연결됨' : '연결 안 됨'}</span></p>
                   {!i.on && <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">{i.off}</p>}
                 </div>
-                {!i.on && (
-                  <a href={i.href} {...(i.key === 'ext' ? EXT_INSTALL_LINK : { target: '_blank', rel: 'noopener noreferrer' })}
+                {!i.on && i.key === 'ext' && (
+                  <ExtInstallButton className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-accent px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-accent-hover">
+                    설치 방법<ExternalLink className="h-3 w-3" />
+                  </ExtInstallButton>
+                )}
+                {!i.on && i.key !== 'ext' && (
+                  <a href={i.href} target="_blank" rel="noopener noreferrer"
                     className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-accent px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-accent-hover">
                     {i.action}<ExternalLink className="h-3 w-3" />
                   </a>
