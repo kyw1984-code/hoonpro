@@ -345,8 +345,10 @@ async function coupangAutocomplete(keyword: string, userId: string | null): Prom
   if (!BRIGHTDATA_API_TOKEN) return [];
   const url = `https://www.coupang.com/np/search/autoComplete?keyword=${encodeURIComponent(keyword)}`;
   const r = await fetchViaUnlocker(url, 1, 2, { userId, feature: "listing-tag-suggest" }, { Referer: "https://www.coupang.com/", Accept: "application/json, text/javascript, */*" }, 1500);
-  if (!r.ok || !r.html) return [];
-  return extractSuggestions(r.html);
+  const list = r.ok && r.html ? extractSuggestions(r.html) : [];
+  // 자동완성이 비면 왜 비었는지 남긴다 — 주소가 바뀐 것인지, 막힌 것인지, 정말 없는 것인지 (공개 검색어뿐이다)
+  if (list.length === 0) console.warn("[태그] 쿠팡 자동완성 0건", { keyword, ok: r.ok, status: r.status, len: r.html?.length ?? 0, error: String(r.error ?? "").slice(0, 100), head: String(r.html ?? r.snippet ?? "").slice(0, 160) });
+  return list;
 }
 
 /** 태그로 쓸 수 있게 다듬는다: 기호 제거, 공백 정리, 2~25자, 중복(띄어쓰기 무시) 제거 */
@@ -368,13 +370,16 @@ function normalizeTags(list: string[], limit: number): string[] {
 async function handleTagSuggest(req: VercelRequest, res: VercelResponse, decoded: any) {
   const seeds = normalizeTags(
     Array.isArray(req.body?.seeds) ? req.body.seeds.map(String) : String(req.query.seeds ?? "").split(","),
-    6,
+    8,
   );
+  // 상품을 가리키는 말들 (태그AI가 보낸다: 맨투맨·라운드넥 …). 있으면 이 말을 품은 검색어만 남긴다 —
+  // '남자'·'겨울' 같은 꾸밈말만 겹치는 엉뚱한 검색어(남자기모바지)를 거르려는 것이다.
+  const cores = normalizeTags(Array.isArray(req.body?.cores) ? req.body.cores.map(String) : [], 8).map(c => c.replace(/\s+/g, ""));
   if (seeds.length === 0) return res.status(400).json({ error: "시드 키워드가 필요합니다." });
   const want = Math.min(30, Math.max(5, Number(req.body?.limit ?? req.query.limit) || 20));
   const exclude = new Set(normalizeTags(Array.isArray(req.body?.exclude) ? req.body.exclude.map(String) : [], 100).map(t => t.replace(/\s+/g, "")));
 
-  const cacheKey = `tags:${seeds.map(s => s.replace(/\s+/g, "")).sort().join("|")}`;
+  const cacheKey = `tags:v2:${seeds.map(s => s.replace(/\s+/g, "")).sort().join("|")}:${cores.join(",")}`;
   const cached = await cacheGet(cacheKey);
   let pool: Array<{ keyword: string; source: "coupang" | "naver"; volume: number }>;
   if (cached && cached.ageMs < 12 * 3600 * 1000) {
@@ -382,7 +387,7 @@ async function handleTagSuggest(req: VercelRequest, res: VercelResponse, decoded
   } else {
     pool = [];
     // 1) 쿠팡 자동완성 — 시드 그대로 + 시드 뒤에 한 글자씩 붙여 더 긴 조합을 끌어낸다
-    const probes = [...new Set(seeds.flatMap(s => [s, `${s} `]))].slice(0, 8);
+    const probes = [...new Set(seeds)].slice(0, 8);
     const results = await Promise.all(probes.map(p => coupangAutocomplete(p, decoded?.userId ?? null)));
     const coupangList = normalizeTags(results.flat(), 80);
     coupangList.forEach(k => pool.push({ keyword: k, source: "coupang", volume: 0 }));
@@ -398,7 +403,7 @@ async function handleTagSuggest(req: VercelRequest, res: VercelResponse, decoded
     }
     // 시드 단어를 하나라도 품은 것만 — 키워드도구가 섞어 주는 엉뚱한 인기 키워드를 거른다
     const seedTokens = [...new Set(seeds.flatMap(s => s.split(" ")).filter(t => t.length >= 2))];
-    const related = (k: string) => seedTokens.some(t => k.replace(/\s+/g, "").includes(t));
+    const related = (k: string) => (cores.length > 0 ? cores : seedTokens).some(t => k.replace(/\s+/g, "").includes(t));
     pool = pool.filter(p => related(p.keyword));
     if (pool.length > 0) await cacheSet(cacheKey, { pool });
   }

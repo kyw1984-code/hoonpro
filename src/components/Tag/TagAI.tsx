@@ -11,14 +11,33 @@ import { coupangApi } from '../../lib/coupang';
 
 const WANT = 30;
 
-/** 상품명에서 찾을 말(기준 단어)을 뽑는다 — 앞 두 단어, 둘째·셋째 단어, 마지막 단어, 전체 */
-function seedsFrom(name: string): string[] {
-  const words = name.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
+/** 대상을 가리키는 말 — 혼자서는 상품이 아니다 */
+const TARGET = ['남자', '남성', '여자', '여성', '남녀공용', '공용', '아동', '키즈', '유아', '주니어', '아기', '커플'];
+/** 철을 가리키는 말 */
+const SEASON = ['봄', '여름', '가을', '겨울', '간절기', '사계절', '봄가을'];
+/** 상품을 가리키지 않는 꼬리말 (2종세트, 3개입, 1+1, 100매 …) */
+const JUNK = /\d|세트$|개입$|묶음$|\+/;
+
+/**
+ * 상품명에서 쿠팡 검색창에 칠 말을 만든다.
+ *
+ * "퍼스트비 남자 겨울 맨투맨 라운드넥 스웻 티셔츠 2종세트" → 남자 맨투맨, 남자 겨울 맨투맨,
+ * 남자 라운드넥, 남자 스웻, 남자 티셔츠 … 상품을 가리키는 말 하나하나에 대상(남자)과 철(겨울)을
+ * 붙인다. 앞 두 단어를 그대로 묶으면 '퍼스트비 남자'처럼 브랜드와 대상만 남아 엉뚱한 말이 나온다.
+ * cores는 상품을 가리키는 말들이다 — 서버가 관계없는 검색어를 거를 때 쓴다.
+ */
+function seedsFrom(name: string): { seeds: string[]; cores: string[] } {
+  const words = name.replace(/[^\p{L}\p{N}\s+]/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
+  const target = words.find(w => TARGET.includes(w)) ?? '';
+  const season = words.find(w => SEASON.includes(w)) ?? '';
+  // 대상 말(남자) 앞에 놓인 말은 대개 브랜드다 ("퍼스트비 남자 …") — 검색할 말에서 뺀다
+  const from = target ? words.indexOf(target) : 0;
+  const cores = [...new Set(words.slice(Math.max(0, from)).filter(w => !TARGET.includes(w) && !SEASON.includes(w) && !JUNK.test(w)))];
+  const join = (...parts: string[]) => parts.filter(Boolean).join(' ');
   const seeds: string[] = [];
-  if (words.length >= 2) { seeds.push(words.slice(0, 2).join(' ')); seeds.push(words.slice(1, 3).join(' ')); }
-  if (words.length >= 1) { seeds.push(words[words.length - 1]); seeds.push(words[0]); }
-  if (words.length >= 3) seeds.push(words.slice(-2).join(' '));
-  return [...new Set(seeds.map(s => s.trim()).filter(Boolean))].slice(0, 5);
+  for (const c of cores.slice(0, 6)) seeds.push(join(target, c));
+  if (season) for (const c of cores.slice(0, 3)) seeds.push(join(target, season, c));
+  return { seeds: [...new Set(seeds)].slice(0, 8), cores: cores.slice(0, 8) };
 }
 
 export function TagAI() {
@@ -30,15 +49,15 @@ export function TagAI() {
 
   const run = async () => {
     if (busy) return;
-    const seeds = seedsFrom(name);
+    const { seeds, cores } = seedsFrom(name);
     if (seeds.length === 0) { setNote({ ok: false, text: '상품명을 두 글자 이상 적어주세요.' }); return; }
     setBusy(true); setNote(null);
     try {
-      const r = await coupangApi.listingTagSuggest({ seeds, limit: WANT }, 'tag');
+      const r = await coupangApi.listingTagSuggest({ seeds, cores, limit: WANT }, 'tag');
       setTags(r.tags);
       setNote(r.tags.length === 0
         ? { ok: false, text: '이 상품명으로는 연관 검색어를 찾지 못했습니다. 상품의 종류가 드러나는 말을 넣어 보세요. (예: 남성 라운드 니트)' }
-        : { ok: true, text: `${r.tags.length}개 · 쿠팡 자동완성 ${r.sources.coupang}개 + 네이버 검색량 상위 ${r.sources.naver}개 (기준 단어: ${r.seeds.join(', ')})` });
+        : { ok: true, text: `${r.tags.length}개 · 쿠팡 자동완성 ${r.sources.coupang}개${r.sources.naver ? ` + 네이버 연관 검색어 ${r.sources.naver}개` : ''} (검색한 말: ${r.seeds.join(', ')})` });
     } catch (e: any) {
       setNote({ ok: false, text: e?.message || '태그를 가져오지 못했습니다.' });
     } finally {
