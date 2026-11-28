@@ -20,7 +20,8 @@ import { getToken } from '../lib/auth';
 import { sortByRelevance } from '../lib/keywordRelevance';
 import { ReviewSummaryView, SaveReviewButton, safeJson } from './ReviewAnalyzer';
 import { SaveToWorksButton } from './SaveToWorks';
-import { useWingStats, WingStatLine, WingStatsBar } from './Sourcing/WingStats';
+import { useWingStats, WingStatLine, WingStatsBar, type ProductView } from './Sourcing/WingStats';
+import { KeywordInsight } from './Sourcing/KeywordInsight';
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, salesTypeMix, salesTypeOf, type SalesType } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
@@ -555,8 +556,11 @@ export function SourcingFinder() {
 
   const { stats: wingStats, reload: reloadWingStats } = useWingStats(displayProducts);
   // 표가 기본 — 여러 상품의 숫자를 견주기 좋다. 고른 보기는 기억해 둔다
-  const [productView, setProductView] = useState<'table' | 'card'>(() => (localStorage.getItem('sourcingProductView') === 'card' ? 'card' : 'table'));
-  const changeProductView = (v: 'table' | 'card') => {
+  const [productView, setProductView] = useState<ProductView>(() => {
+    const v = localStorage.getItem('sourcingProductView');
+    return v === 'card' || v === 'rank' ? v : 'table';
+  });
+  const changeProductView = (v: ProductView) => {
     setProductView(v);
     try { localStorage.setItem('sourcingProductView', v); } catch { /* 무시 */ }
   };
@@ -1317,7 +1321,18 @@ export function SourcingFinder() {
                   {/* 상품 그리드 */}
                   {displayProducts.length > 0 && <CategoryMix current={shownCategories} refreshKey={shownCategories.length} />}
                   <WingStatsBar keyword={activeKeyword ?? ''} products={displayProducts} stats={wingStats} view={productView} onView={changeProductView} onSaved={() => void reloadWingStats()} />
-                  {displayProducts.length > 0 && productView === 'table' ? (
+                  {displayProducts.length > 0 && productView === 'rank' ? (
+                    <KeywordInsight<Product>
+                      keyword={activeKeyword ?? ''}
+                      products={displayProducts}
+                      stats={wingStats}
+                      keywords={displayKeywords}
+                      volume={[seedStat, ...displayKeywords].find(k => k?.keyword === activeKeyword)?.monthlyVolume ?? null}
+                      onCalc={(p: Product) => openCalcForProduct(p)}
+                      onReview={(p: Product) => fetchReviewAnalysis(p)}
+                      onKeyword={k => { const hit = displayKeywords.find(x => x.keyword === k); void fetchProducts(k, hit?.monthlyVolume); }}
+                    />
+                  ) : displayProducts.length > 0 && productView === 'table' ? (
                     <ProductTable<Product>
                       products={displayProducts}
                       stats={wingStats}
