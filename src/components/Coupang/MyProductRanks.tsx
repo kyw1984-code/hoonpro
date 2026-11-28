@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Package, Search } from 'lucide-react';
 import { getToken } from '../../lib/auth';
+import { fetchRankCheck } from '../../lib/rankCheck';
 import { won } from '../../lib/coupang';
 
 interface MyProduct {
@@ -186,12 +187,8 @@ function ProductRow({ product, days }: { product: MyProduct; days: number }) {
     // 확인 시각도 함께 지운다. 결과만 지우면 오류 옆에 옛 "3분 전"이 남는다
     setCheckedAt(null);
     try {
-      const res = await fetch(
-        `/api/sourcing?type=rankwatch&action=check&keyword=${encodeURIComponent(kw)}&product=${encodeURIComponent(product.productId)}`,
-        { headers: auth() },
-      );
-      const d = await res.json();
-      if (!res.ok) throw new Error(d?.error || '순위를 확인하지 못했습니다.');
+      const { ok, data: d } = await fetchRankCheck(kw, product.productId);
+      if (!ok) throw new Error(d?.error || '순위를 확인하지 못했습니다.');
       const next: RankResult = {
         rank: d.currentRank ?? null, page: d.page ?? null, keyword: kw,
         searchedTo: d.searchedTo, stoppedBy: d.stoppedBy,

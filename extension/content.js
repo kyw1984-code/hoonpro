@@ -40,7 +40,7 @@
     else if (d.type === 'coupang-reviews') port.postMessage({ urls: Array.isArray(d.urls) ? d.urls.slice(0, 6) : [], referer: String(d.referer || '').slice(0, 300) });
     else if (d.type === 'coupang-autocomplete') port.postMessage({ keywords: Array.isArray(d.keywords) ? d.keywords.slice(0, 14) : [] });
     else if (d.type === 'wing-insight') port.postMessage({});
-    else if (d.type === 'coupang-search') port.postMessage({ keyword: String(d.keyword || '').slice(0, 100) });
+    else if (d.type === 'coupang-search') port.postMessage({ keyword: String(d.keyword || '').slice(0, 100), page: Number(d.page) || 1 });
     else port.postMessage({ days: Number(d.days) || 30 });
   });
 

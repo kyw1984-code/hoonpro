@@ -23,7 +23,7 @@ import { SaveToWorksButton } from './SaveToWorks';
 import { useWingStats, WingStatLine, WingStatsBar, type ProductView } from './Sourcing/WingStats';
 import { KeywordInsight } from './Sourcing/KeywordInsight';
 import { ExtInstallBanner } from './Sourcing/ExtInstallBanner';
-import { coupangExtEnabled, coupangExtHold, coupangExtUsed, extensionVersion, runCoupangReviewsViaExtension, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
+import { coupangExtEnabled, coupangExtHold, coupangExtUsed, coupangPagesOk, extensionVersion, putCoupangSearchPage, runCoupangReviewsViaExtension, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, exposureMix, salesTypeOf } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
@@ -202,6 +202,9 @@ export function SourcingFinder() {
 
   // 쿠팡 상품 분석
   const [activeKeyword, setActiveKeyword] = useState<string | null>(null);
+  // 2쪽을 뒤에서 읽는 동안 다른 키워드로 넘어갔는지 보려고 최신 값을 따로 둔다
+  const activeKwRef = useRef<string | null>(null);
+  const [morePages, setMorePages] = useState(false);
   const [prodLoading, setProdLoading] = useState(false);
   const [prodError, setProdError] = useState<string | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -445,12 +448,14 @@ export function SourcingFinder() {
     // 그냥 "경량패딩"으로 검색하면 남성 패딩이 섞여 나온다.
     const kw = qualifyForCategory(rawKw, activeKwCategory);
     setActiveKeyword(kw);
+    activeKwRef.current = kw;
     void ensureTrend(kw); // 시장 분석 헤더의 계절성 배지용 (7일 캐시라 부담 없음)
     setProdLoading(true);
     setProdError(null);
     setTimeout(() => productsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
     try {
-      const params = new URLSearchParams({ type: 'products', keyword: kw });
+      // pages=2: 확장프로그램이 2쪽을 읽어 둔 것이 있으면 함께 받는다
+      const params = new URLSearchParams({ type: 'products', keyword: kw, pages: '2' });
       if (volume > 0) params.set('volume', String(volume));
       // 확장프로그램(1.2.0+)이 있으면 내 크롬으로 쿠팡 검색 화면을 읽어 보낸다 — 빠르고 차단이 거의 없다.
       // 서버에 최근 결과가 있으면 그걸 쓰고, 확장이 못 읽으면 예전처럼 서버가 수집한다.
@@ -497,12 +502,34 @@ export function SourcingFinder() {
       if (typeof data.remaining === 'number') {
         window.dispatchEvent(new CustomEvent('usage-updated', { detail: { remaining: data.remaining } }));
       }
+      // 1쪽(36개)만 받았으면 2쪽을 뒤에서 이어 읽는다 — 화면은 먼저 보여 주고, 오면 72개쯤으로 넓힌다
+      if (data.pages !== 2 && data.servedFrom !== 'stale' && (data.products?.length ?? 0) >= 20 && coupangPagesOk() && !coupangExtHold(true)) {
+        void loadSecondPage(kw, `/api/sourcing?${params.toString()}`);
+      }
     } catch (e: any) {
       setProdError(e.message);
       setProducts([]);
       setMarket(null);
     } finally {
       setProdLoading(false);
+    }
+  };
+  /** 2쪽을 확장프로그램으로 읽어 서버에 맡기고, 합친 결과로 화면을 바꾼다. 그사이 다른 키워드를 열었으면 버린다 */
+  const loadSecondPage = async (kw: string, url: string) => {
+    setMorePages(true);
+    try {
+      await new Promise(r => setTimeout(r, 2000 + Math.random() * 1500));
+      if (activeKwRef.current !== kw) return;
+      if (!(await putCoupangSearchPage(kw, 2, getToken() ?? ''))) return;
+      const res = await fetch(url, { headers: authHeaders() });
+      const data = await readJson(res);
+      if (!res.ok || data?.pages !== 2 || !Array.isArray(data.products) || activeKwRef.current !== kw) return;
+      const savedPrices = JSON.parse(localStorage.getItem('1688prices') || '{}');
+      setProducts(data.products.map((p: Product) => ({ ...p, estimated1688Price: savedPrices[p.productId] || undefined })));
+      setMarket(data.market || null);
+      setMyProducts(Array.isArray(data.myProducts) ? data.myProducts : []);
+    } catch { /* 1쪽 결과를 그대로 둔다 */ } finally {
+      setMorePages(false);
     }
   };
 
@@ -1344,6 +1371,11 @@ export function SourcingFinder() {
                       className="ml-auto flex items-center gap-2 px-4 py-2 bg-positive hover:bg-positive text-paper rounded-card text-xs font-semibold transition-all">
                       <Download className="w-3.5 h-3.5" />CSV 저장
                     </button>
+                    {morePages && (
+                      <span className="text-[10px] font-semibold text-ink-3 flex items-center gap-1">
+                        <RefreshCw className="w-3 h-3 animate-spin" />2페이지를 이어서 읽는 중…
+                      </span>
+                    )}
                     {servedFrom !== 'fresh' && (
                       <span className="text-[10px] font-semibold text-ink-3 flex items-center gap-1">
                         <RefreshCw className="w-3 h-3" />{servedFrom === 'stale' ? '수집 실패로 이전 데이터 표시 중' : '캐시 데이터 (24시간)'}

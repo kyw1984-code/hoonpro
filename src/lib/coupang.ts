@@ -597,8 +597,8 @@ export const coupangApi = {
     return data as { tags: string[]; seeds: string[]; sources: { coupang: number; naver: number }; cached: boolean };
   },
   /** 태그AI — 자동완성 후보에서 이 상품과 관계없는 검색어를 거른다 (api/sourcing) */
-  tagFilter: async (body: { name: string; candidates: string[] }) => {
-    const res = await fetch('/api/sourcing?type=tag-filter', {
+  tagFilter: async (body: { name: string; candidates: string[] }, from: 'listing' | 'tag' = 'tag') => {
+    const res = await fetch(`/api/sourcing?type=tag-filter&from=${from}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
       body: JSON.stringify(body),

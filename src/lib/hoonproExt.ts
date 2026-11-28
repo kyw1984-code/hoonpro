@@ -111,7 +111,7 @@ export function versionAtLeast(a: string | null, b: string): boolean {
  * 확장에게 쿠팡 검색 화면을 읽어 오게 한다 (1.2.0부터). 실패하면 html이 null — 부르는 쪽이
  * 서버 수집으로 넘어간다. reason은 왜 못 읽었는지(또는 어느 길로 읽었는지)의 짧은 기록이다.
  */
-export function runCoupangSearchViaExtension(keyword: string, ms = 50_000): Promise<{ html: string | null; reason: string }> {
+export function runCoupangSearchViaExtension(keyword: string, ms = 50_000, page = 1): Promise<{ html: string | null; reason: string }> {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return new Promise(resolve => {
     const onMsg = (ev: MessageEvent) => {
@@ -123,7 +123,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000): Prom
     const timer = setTimeout(() => { cleanup(); resolve({ html: null, reason: 'page-timeout' }); }, ms);
     const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
     window.addEventListener('message', onMsg);
-    window.postMessage({ hoonproExt: true, type: 'coupang-search', requestId, keyword }, window.location.origin);
+    window.postMessage({ hoonproExt: true, type: 'coupang-search', requestId, keyword, page }, window.location.origin);
   });
 }
 
@@ -134,7 +134,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000): Prom
  */
 export const EXT_VIA_STORE = false;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.3.7';
+export const EXT_FILE_VERSION = '1.3.8';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -218,10 +218,11 @@ const writeGuard = (g: Guard) => { try { localStorage.setItem(GUARD_KEY, JSON.st
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** 맡겨도 되면 null, 아니면 왜 안 되는지 (서버 로그용 짧은 말) */
-export function coupangExtHold(): string | null {
+export function coupangExtHold(sameJob = false): string | null {
   const g = readGuard(), now = Date.now();
   if (g.blockedAt && now - g.blockedAt < BLOCK_REST_MS) return 'rest-after-block';
-  if (g.lastAt && now - g.lastAt < MIN_GAP_MS) return 'too-soon';
+  // sameJob: 방금 한 일에 이어지는 요청(2쪽 읽기)이다 — 간격은 부르는 쪽이 따로 둔다
+  if (!sameJob && g.lastAt && now - g.lastAt < MIN_GAP_MS) return 'too-soon';
   if (g.day === today() && (g.count || 0) >= DAILY_MAX) return 'daily-max';
   return null;
 }
@@ -257,6 +258,45 @@ export function coupangExtTrial(set?: boolean): boolean {
 export function coupangExtEnabled(): boolean {
   const v = extensionVersion();
   return versionAtLeast(v, EXT_COUPANG_MIN) || (coupangExtTrial() && versionAtLeast(v, '1.3.5'));
+}
+
+/** 검색 결과의 2쪽 이후를 읽을 수 있는 최소 버전 — 그 전 버전은 쪽 번호를 모르고 1쪽을 다시 읽는다 */
+export const EXT_PAGES_MIN = '1.3.8';
+
+/**
+ * 뒤쪽(2쪽~)을 읽어도 되는가. 쿠팡이 뒤쪽 주소를 한 번이라도 거절했으면 이 브라우저에서는
+ * 일주일 동안 다시 묻지 않는다 — 거절당하는 요청을 되풀이하면 검색 자체가 막힌다.
+ */
+const PAGES_OFF_KEY = 'hoonpro_coupang_pages_off';
+export function coupangPagesOk(): boolean {
+  if (!coupangExtEnabled() || !versionAtLeast(extensionVersion(), EXT_PAGES_MIN)) return false;
+  try { const at = Number(localStorage.getItem(PAGES_OFF_KEY) || 0); return !(at && Date.now() - at < 7 * 86400_000); } catch { return true; }
+}
+export function coupangPagesFailed(): void {
+  try { localStorage.setItem(PAGES_OFF_KEY, String(Date.now())); } catch { /* 저장이 막힌 브라우저 */ }
+}
+
+/**
+ * 검색 결과 한 쪽을 확장프로그램으로 읽어 서버에 맡긴다 (순위 확인·2쪽 분석이 같이 쓴다).
+ * 서버는 받은 화면을 읽어 잠깐 보관하고, 뒤이은 요청이 그것을 쓴다. 성공하면 true.
+ */
+export async function putCoupangSearchPage(keyword: string, page: number, token: string): Promise<boolean> {
+  const got = await runCoupangSearchViaExtension(keyword, 50_000, page);
+  coupangExtUsed(got.reason);
+  if (!got.html) {
+    // 1쪽은 되는데 뒤쪽만 거절하면 뒤쪽 읽기를 쉬게 한다
+    if (page > 1) coupangPagesFailed();
+    return false;
+  }
+  const body = JSON.stringify({ html: got.html });
+  if (new Blob([body]).size > 4_200_000) return false;
+  try {
+    const res = await fetch(`/api/sourcing?type=rankwatch&action=page-put&keyword=${encodeURIComponent(keyword)}&page=${page}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body,
+    });
+    const d = await res.json().catch(() => ({}));
+    return res.ok && d?.ok === true;
+  } catch { return false; }
 }
 
 /** 쿠팡 자동완성을 확장프로그램으로 읽을 수 있는 최소 버전 */

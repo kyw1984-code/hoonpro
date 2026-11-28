@@ -6663,7 +6663,13 @@ async function handleListingCreate(userId: string, req: VercelRequest, res: Verc
     .filter(([k, v]) => k && v).slice(0, 40);
   const notices: Array<{ category: string; name: string; content: string }> = Array.isArray(b.notices) ? b.notices : [];
   const searchTags: string[] = Array.isArray(b.searchTags) ? b.searchTags.map((t: any) => String(t).trim()).filter(Boolean).slice(0, 20) : [];
-  const deliveryCharge = Math.max(0, Math.round(Number(b.deliveryCharge) || 0));
+  // 배송비 종류 — 윙과 같다: 무료 / 유료 / 조건부 무료(얼마 이상 사면 무료)
+  const freeOver = Math.max(0, Math.round(Number(b.freeShipOverAmount) || 0));
+  let deliveryCharge = Math.max(0, Math.round(Number(b.deliveryCharge) || 0));
+  const wantType = String(b.deliveryChargeType ?? '');
+  const deliveryChargeType = wantType === 'CONDITIONAL_FREE' && deliveryCharge > 0 && freeOver > 0 ? 'CONDITIONAL_FREE'
+    : wantType === 'FREE' ? 'FREE' : deliveryCharge > 0 ? 'NOT_FREE' : 'FREE';
+  if (deliveryChargeType === 'FREE') deliveryCharge = 0;
   const returnCharge = Math.max(0, Math.round(Number(b.returnCharge) || 0));
   const outboundDays = Math.min(7, Math.max(1, Math.round(Number(b.outboundDays) || 1)));
   const deliveryCompany = String(b.deliveryCompany ?? st?.delivery_company ?? 'CJGLS').trim() || 'CJGLS';
@@ -6750,11 +6756,11 @@ async function handleListingCreate(userId: string, req: VercelRequest, res: Verc
     brand: brand.slice(0, 100),
     deliveryMethod: 'SEQUENCIAL',
     deliveryCompanyCode: deliveryCompany,
-    deliveryChargeType: deliveryCharge > 0 ? 'NOT_FREE' : 'FREE',
+    deliveryChargeType,
     deliveryCharge,
-    freeShipOverAmount: 0,
+    freeShipOverAmount: deliveryChargeType === 'CONDITIONAL_FREE' ? freeOver : 0,
     deliveryChargeOnReturn: returnCharge,
-    remoteAreaDeliverable: 'N',
+    remoteAreaDeliverable: b.remoteAreaDeliverable === true ? 'Y' : 'N',
     unionDeliveryType: 'UNION_DELIVERY',
     returnCenterCode,
     returnChargeName: String(ret.name ?? '반품지').slice(0, 100),
@@ -6786,7 +6792,7 @@ async function handleListingCreate(userId: string, req: VercelRequest, res: Verc
     seller_product_id: sellerProductId || null,
     product_name: productName,
     display_category_code: categoryCode,
-    status: r.ok ? '등록 요청됨' : '등록 실패',
+    status: r.ok ? (b.requestApproval === false ? '임시저장' : '등록 요청됨') : '등록 실패',
     status_checked_at: r.ok ? now.toISOString() : null,
     payload,
     error: errText,

@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ListOrdered, Loader2, RefreshCw, Users, X } from 'lucide-react';
 import { getToken } from '../lib/auth';
+import { fetchRankCheck } from '../lib/rankCheck';
 import { RankSparkline } from './RankSparkline';
 import { CompetitorPanel } from './CompetitorPanel';
 import { CompetitorChanges } from './CompetitorChanges';
@@ -81,10 +82,8 @@ export function RankTracker() {
     setChecking(key);
     setMsg(null);
     try {
-      const res = await fetch(`/api/sourcing?type=rankwatch&action=check&keyword=${encodeURIComponent(keyword)}&product=${encodeURIComponent(productId)}`,
-        { headers: authHeaders() });
-      const data = await res.json();
-      if (!res.ok || data.error) setMsg(data.error || '순위 확인 실패');
+      const { ok, data } = await fetchRankCheck(keyword, productId);
+      if (!ok || data.error) setMsg(data.error || '순위 확인 실패');
       else notifyUsage(data.remaining);
       load();
     } catch (e: any) {
