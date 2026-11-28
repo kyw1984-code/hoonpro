@@ -589,7 +589,9 @@ export function SourcingFinder() {
   // 평균 판매가는 아래 목록에 실제로 보이는 상품 기준이다. 전체 평균은 80만원짜리 한 개에
   // 끌려 올라가 목록의 가격대(3~5만원)와 동떨어진 숫자가 됐다. 필터를 바꾸면 같이 바뀐다.
   // 광고로 파는 시장인지 — 판매량을 알면 판매량 기준, 모르면 상품 수 기준 (추정)
-  const typeMix = salesTypeMix(displayProducts, p => wingStats[p.productId]?.sales28);
+  // [데이터 가져오기]로 판매 데이터를 받은 뒤에만 보여준다 — 받기 전에는 근거가 노출 자리뿐이라 숫자가 앞서 나간다
+  const hasSalesData = displayProducts.length > 0 && displayProducts.filter(p => wingStats[p.productId]).length * 2 >= displayProducts.length;
+  const typeMix = hasSalesData ? salesTypeMix(displayProducts, p => wingStats[p.productId]?.sales28) : null;
   const shownCategories = displayProducts.map(p => wingStats[p.productId]?.category).filter((c): c is string => !!c);
   const shownPrices = displayProducts.map(p => p.productPrice).filter(v => v > 0);
   const shownPrice = shownPrices.length > 0
