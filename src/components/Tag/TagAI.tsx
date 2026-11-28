@@ -28,7 +28,7 @@ const JUNK = /\d|세트$|개입$|묶음$|\+/;
  * 붙인다. 앞 두 단어를 그대로 묶으면 '퍼스트비 남자'처럼 브랜드와 대상만 남아 엉뚱한 말이 나온다.
  * cores는 상품을 가리키는 말들이다 — 서버가 관계없는 검색어를 거를 때 쓴다.
  */
-function seedsFrom(name: string): { seeds: string[]; cores: string[] } {
+function seedsFrom(name: string): { seeds: string[]; cores: string[]; more: string[]; combos: string[] } {
   const words = name.replace(/[^\p{L}\p{N}\s+]/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
   const target = words.find(w => TARGET.includes(w)) ?? '';
   const season = words.find(w => SEASON.includes(w)) ?? '';
@@ -39,7 +39,20 @@ function seedsFrom(name: string): { seeds: string[]; cores: string[] } {
   const seeds: string[] = [];
   for (const c of cores.slice(0, 6)) seeds.push(join(target, c));
   if (season) for (const c of cores.slice(0, 3)) seeds.push(join(target, season, c));
-  return { seeds: [...new Set(seeds)].slice(0, 8), cores: cores.slice(0, 8) };
+  // 상품명 단어를 둘·셋·넷씩 묶은 말. 자동완성을 더 캐묻는 데 쓰고(more), 그래도 30개가 안 되면
+  // 이 조합 자체를 태그로 채운다(combos) — 상품명에 있는 말만 엮은 것이라 상품과 어긋나지 않는다.
+  const top = cores.slice(0, 5);
+  const combos: string[] = [];
+  for (const c of top) combos.push(join(target, c));
+  if (season) for (const c of top) combos.push(join(target, season, c));
+  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) combos.push(join(target, top[i], top[j]));
+  if (season) for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) combos.push(join(target, season, top[i], top[j]));
+  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) combos.push(join(top[i], top[j]));
+  if (season) for (const c of top) combos.push(join(season, c));
+  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) for (let k = j + 1; k < top.length; k++) combos.push(join(target, top[i], top[j], top[k]));
+  const uniqSeeds = [...new Set(seeds)].slice(0, 8);
+  const uniqCombos = [...new Set(combos)].filter(c => c.includes(' ') && c.replace(/\s+/g, '').length <= 25);
+  return { seeds: uniqSeeds, cores: cores.slice(0, 8), more: uniqCombos.filter(c => !uniqSeeds.includes(c)).slice(0, 8), combos: uniqCombos };
 }
 
 export function TagAI() {
@@ -51,7 +64,7 @@ export function TagAI() {
 
   const run = async () => {
     if (busy) return;
-    const { seeds, cores } = seedsFrom(name);
+    const { seeds, cores, more, combos } = seedsFrom(name);
     if (seeds.length === 0) { setNote({ ok: false, text: '상품명을 두 글자 이상 적어주세요.' }); return; }
     setBusy(true); setNote(null);
     try {
@@ -80,9 +93,11 @@ export function TagAI() {
         };
         await round(seeds);
         // 후보를 넉넉히 모은다 — 관계없는 것을 걸러 내고도 30개가 남게. 모자라면 나온 검색어로 한 번 더 묻는다
-        const POOL = 60;
+        const POOL = 80;
         let pool = cleanTags(mixed(), POOL);
         if (pool.length > 0 && pool.length < POOL) { await round(pool.slice(0, 6)); pool = cleanTags(mixed(), POOL); }
+        // 그래도 모자라면 상품명 단어를 둘·셋씩 묶어 더 묻는다 (남자 맨투맨 라운드넥, 남자 겨울 맨투맨 티셔츠 …)
+        if (pool.length > 0 && pool.length < POOL && more.length > 0) { await round(more); pool = cleanTags(mixed(), POOL); }
         if (pool.length > 0) {
           // 자동완성은 '남자 라운드넥 가디건'·'…잠옷'처럼 다른 품목도 이어 붙인다 — 이 상품과 관계없는 것은 뺀다
           let kept = pool, removed = 0, filtered = false;
@@ -93,11 +108,15 @@ export function TagAI() {
             removed = pool.length - kept.length; filtered = f.filtered;
             if (kept.length === 0) { kept = pool; removed = 0; filtered = false; }
           } catch { /* 거르기에 실패하면 그대로 보여준다 */ }
+          // 걸러 내고 30개가 안 되면 상품명 단어 조합으로 채운다 — 늘 30개를 드린다
+          const fromCoupang = Math.min(kept.length, WANT);
+          if (kept.length < WANT) kept = cleanTags([...kept, ...combos], WANT);
           const tags = kept.slice(0, WANT);
           setTags(tags);
-          setNote({ ok: true, text: `${tags.length}개 · 모두 쿠팡 자동완성 (검색한 말: ${seeds.join(', ')})`
+          const filled = tags.length - fromCoupang;
+          setNote({ ok: true, text: `${tags.length}개 · 쿠팡 자동완성 ${fromCoupang}개${filled > 0 ? ` + 상품명 단어 조합 ${filled}개` : ''} (검색한 말: ${seeds.join(', ')})`
             + (filtered ? ` · 상품과 관계없는 검색어 ${removed}개는 뺐습니다` : ' · 관계없는 검색어를 거르지 못해 그대로 보여드립니다')
-            + (tags.length < WANT ? ` · 남은 검색어가 ${tags.length}개뿐입니다` : '') });
+            + (tags.length < WANT ? ` · 상품명이 짧아 ${tags.length}개까지만 만들었습니다` : '') });
           return;
         }
       } else if (!ext) why = 'noext';
