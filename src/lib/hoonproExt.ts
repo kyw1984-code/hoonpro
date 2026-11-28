@@ -134,7 +134,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000): Prom
  */
 export const EXT_VIA_STORE = false;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.3.5';
+export const EXT_FILE_VERSION = '1.3.6';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -257,4 +257,24 @@ export function coupangExtTrial(set?: boolean): boolean {
 export function coupangExtEnabled(): boolean {
   const v = extensionVersion();
   return versionAtLeast(v, EXT_COUPANG_MIN) || (coupangExtTrial() && versionAtLeast(v, '1.3.5'));
+}
+
+/** 쿠팡 자동완성을 확장프로그램으로 읽을 수 있는 최소 버전 */
+export const EXT_AUTOCOMPLETE_MIN = '1.3.6';
+
+/** 확장에게 쿠팡 자동완성을 읽어 오게 한다. items는 검색어별 응답 원문, 못 읽으면 빈 배열 */
+export function runCoupangAutocompleteViaExtension(keywords: string[], ms = 30_000): Promise<{ items: { keyword: string; text: string }[]; reason: string }> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise(resolve => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      if (d.kind === 'done') { cleanup(); resolve({ items: Array.isArray(d.items) ? d.items : [], reason: `ok:ep${d.ep}${d.reason ? ',' + d.reason : ''}` }); }
+      else if (d.kind === 'error') { cleanup(); resolve({ items: [], reason: String(d.reason || 'error') }); }
+    };
+    const timer = setTimeout(() => { cleanup(); resolve({ items: [], reason: 'page-timeout' }); }, ms);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'coupang-autocomplete', requestId, keywords }, window.location.origin);
+  });
 }
