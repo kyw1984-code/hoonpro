@@ -23,7 +23,7 @@ import { SaveToWorksButton } from './SaveToWorks';
 import { useWingStats, WingStatLine, WingStatsBar, type ProductView } from './Sourcing/WingStats';
 import { KeywordInsight } from './Sourcing/KeywordInsight';
 import { ExtInstallBanner } from './Sourcing/ExtInstallBanner';
-import { extensionVersion, runCoupangReviewsViaExtension, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
+import { EXT_COUPANG_MIN, extensionVersion, runCoupangReviewsViaExtension, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, exposureMix, salesTypeOf } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
@@ -409,7 +409,7 @@ export function SourcingFinder() {
       // 상품에서 1~2분 걸리고 자주 막힌다. 못 읽으면 예전처럼 서버가 수집한다.
       let res: Response | null = null;
       let data: any = null;
-      if (versionAtLeast(extensionVersion(), '1.3.0')) {
+      if (versionAtLeast(extensionVersion(), EXT_COUPANG_MIN)) {
         res = await fetch(`${url}&browser=1`, { headers: authHeaders() });
         data = await safeJson(res);
         if (res.ok && data?.needPages && Array.isArray(data.urls)) {
@@ -456,7 +456,7 @@ export function SourcingFinder() {
       let url = `/api/sourcing?${params.toString()}`;
       let res: Response | null = null;
       let data: any = null;
-      if (versionAtLeast(extensionVersion(), '1.2.0')) {
+      if (versionAtLeast(extensionVersion(), EXT_COUPANG_MIN)) {
         res = await fetch(`${url}&browser=1`, { headers: authHeaders() });
         data = await readJson(res);
         if (res.ok && data?.needHtml) {
