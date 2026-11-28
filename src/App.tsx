@@ -3,13 +3,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { ExtStatus } from './components/ExtStatus';
-import { coupangExtReset } from './lib/hoonproExt';
+import { coupangExtReset, coupangExtTrial } from './lib/hoonproExt';
 
 // 주소에 ?coupang-reset=1 이 붙어 있으면 쿠팡 수집의 쉬는 시간 기록을 지우고 그 표시를 주소에서 뗀다
 if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('coupang-reset') === '1') {
   coupangExtReset();
   const u = new URL(window.location.href); u.searchParams.delete('coupang-reset');
   window.history.replaceState(null, '', u.toString());
+}
+// ?coupang-ext=1 / 0 — 이 브라우저에서만 쿠팡 직접 수집 시험을 켜고 끈다
+if (typeof window !== 'undefined') {
+  const trial = new URLSearchParams(window.location.search).get('coupang-ext');
+  if (trial === '1' || trial === '0') {
+    coupangExtTrial(trial === '1');
+    const u = new URL(window.location.href); u.searchParams.delete('coupang-ext');
+    window.history.replaceState(null, '', u.toString());
+  }
 }
 import { TagAI } from './components/Tag/TagAI';
 import { ExtInstallGuideHost } from './components/ExtInstallGuide';
