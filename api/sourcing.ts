@@ -376,6 +376,7 @@ async function handleTagSuggest(req: VercelRequest, res: VercelResponse, decoded
   // '남자'·'겨울' 같은 꾸밈말만 겹치는 엉뚱한 검색어(남자기모바지)를 거르려는 것이다.
   const cores = normalizeTags(Array.isArray(req.body?.cores) ? req.body.cores.map(String) : [], 8).map(c => c.replace(/\s+/g, ""));
   if (seeds.length === 0) return res.status(400).json({ error: "시드 키워드가 필요합니다." });
+  if (typeof req.query.ext === "string" && req.query.ext) console.warn("[태그] 확장프로그램 자동완성 실패 → 서버 수집", { seeds: seeds.slice(0, 3), ext: req.query.ext.slice(0, 300) });
   const want = Math.min(30, Math.max(5, Number(req.body?.limit ?? req.query.limit) || 20));
   const exclude = new Set(normalizeTags(Array.isArray(req.body?.exclude) ? req.body.exclude.map(String) : [], 100).map(t => t.replace(/\s+/g, "")));
 

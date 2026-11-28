@@ -267,3 +267,44 @@ chrome.runtime.onConnect.addListener(port => {
     }
   });
 });
+
+// ── 쿠팡 자동완성 (태그AI) ──
+// 쿠팡 검색창에 글자를 칠 때 뜨는 추천 검색어를, 열려 있는 쿠팡 탭 안에서 읽는다.
+// 자동완성 주소는 쿠팡이 바꾼 적이 있어 후보를 차례로 두드려 보고, 통하는 것을 나머지에 쓴다.
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'coupang-autocomplete') return;
+  port.onMessage.addListener(async msg => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const keywords = (Array.isArray(msg.keywords) ? msg.keywords : []).map(k => String(k || '').trim().slice(0, 40)).filter(Boolean).slice(0, 14);
+    if (keywords.length === 0) return send({ kind: 'error', reason: 'nokeywords' });
+    const endpoints = [
+      k => SHOP + '/np/search/autoComplete?keyword=' + encodeURIComponent(k),
+      k => SHOP + '/n-api/web-adapter/search/autocomplete?keyword=' + encodeURIComponent(k),
+      k => SHOP + '/np/search/autoComplete?callback=cb&keyword=' + encodeURIComponent(k),
+    ];
+    const usable = r => r && r.status === 200 && /^\s*([\[{]|[\w$.]+\s*\()/.test(String(r.text || '')) && String(r.text).length > 20;
+    const why = [];
+    try {
+      const tabId = await shopTab(why);
+      // 첫 검색어로 통하는 주소를 찾는다
+      let ep = -1; const items = [];
+      for (let i = 0; i < endpoints.length && ep < 0; i++) {
+        const [r] = await fetchInShop(tabId, [endpoints[i](keywords[0])]);
+        if (r && isBlockPage(r)) return send({ kind: 'error', reason: why.concat('blocked:' + r.status).join(',') });
+        if (usable(r)) { ep = i; items.push({ keyword: keywords[0], text: String(r.text).slice(0, 20000) }); }
+        else why.push('ep' + i + ':' + (r ? r.status + '/' + String(r.text || '').length : 'none'));
+      }
+      if (ep < 0) return send({ kind: 'error', reason: why.join(',') });
+      // 나머지는 조금씩 띄워서 — 사람이 글자를 치는 속도쯤
+      for (const k of keywords.slice(1)) {
+        await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 200)));
+        const [r] = await fetchInShop(tabId, [endpoints[ep](k)]);
+        if (r && isBlockPage(r)) { why.push('blocked-mid'); break; }
+        if (usable(r)) items.push({ keyword: k, text: String(r.text).slice(0, 20000) });
+      }
+      send({ kind: 'done', items, ep, reason: why.join(',') });
+    } catch (e) {
+      send({ kind: 'error', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
+    }
+  });
+});

@@ -8,6 +8,8 @@
 import { useState } from 'react';
 import { Check, Copy, Loader2, Sparkles, Tags, X } from 'lucide-react';
 import { coupangApi } from '../../lib/coupang';
+import { EXT_AUTOCOMPLETE_MIN, coupangExtHold, coupangExtUsed, runCoupangAutocompleteViaExtension, versionAtLeast, waitForExtension } from '../../lib/hoonproExt';
+import { cleanTags, extractSuggestions, shapeOf } from '../../lib/coupangSuggest';
 
 const WANT = 30;
 
@@ -53,11 +55,47 @@ export function TagAI() {
     if (seeds.length === 0) { setNote({ ok: false, text: '상품명을 두 글자 이상 적어주세요.' }); return; }
     setBusy(true); setNote(null);
     try {
-      const r = await coupangApi.listingTagSuggest({ seeds, cores, limit: WANT }, 'tag');
+      // 확장프로그램(1.3.6+)이 있으면 열려 있는 쿠팡 탭에서 자동완성을 직접 읽는다 — 쿠팡 것만 30개.
+      // 서버가 대신 읽는 길은 쿠팡이 자주 막아 0개가 되고, 그 자리를 네이버 검색어가 채웠다.
+      let why = '';
+      const ext = await waitForExtension(800);
+      if (versionAtLeast(ext, EXT_AUTOCOMPLETE_MIN) && !coupangExtHold()) {
+        const norm = (t: string) => t.replace(/\s+/g, '');
+        const related = (t: string) => cores.length === 0 || cores.some(c => norm(t).includes(norm(c)));
+        // 검색한 말마다 따로 모았다가 번갈아 뽑는다 — 차례로 이어 붙이면 앞의 두세 말이 30개를 다 채운다
+        const groups: string[][] = [];
+        const mixed = () => { const out: string[] = []; for (let i = 0; i < 12; i++) for (const g of groups) if (g[i]) out.push(g[i]); return out; };
+        const asked = new Set<string>();
+        const round = async (keywords: string[]) => {
+          const list = keywords.filter(k => !asked.has(norm(k))).slice(0, 8);
+          if (list.length === 0) return;
+          list.forEach(k => asked.add(norm(k)));
+          const got = await runCoupangAutocompleteViaExtension(list);
+          coupangExtUsed(got.reason);
+          const lists = got.items.map(it => extractSuggestions(it.text));
+          const texts = lists.flat();
+          if (got.items.length === 0) why = got.reason;
+          else if (texts.length === 0) why = `parse0:${shapeOf(got.items[0].text)}`;
+          lists.forEach(l => groups.push(l.filter(related)));
+        };
+        await round(seeds);
+        // 모자라면 방금 나온 검색어로 한 번 더 묻는다 (쿠팡 검색창에서 이어 치는 것과 같다)
+        let tags = cleanTags(mixed(), WANT);
+        if (tags.length > 0 && tags.length < WANT) { await round(tags.slice(0, 6)); tags = cleanTags(mixed(), WANT); }
+        if (tags.length > 0) {
+          setTags(tags);
+          setNote({ ok: true, text: `${tags.length}개 · 모두 쿠팡 자동완성 (검색한 말: ${seeds.join(', ')})${tags.length < WANT ? ` · 쿠팡이 추천한 검색어가 ${tags.length}개뿐입니다` : ''}` });
+          return;
+        }
+      } else if (!ext) why = 'noext';
+      else why = versionAtLeast(ext, EXT_AUTOCOMPLETE_MIN) ? 'hold' : `old:${ext}`;
+
+      const r = await coupangApi.listingTagSuggest({ seeds, cores, limit: WANT }, 'tag', why);
       setTags(r.tags);
       setNote(r.tags.length === 0
         ? { ok: false, text: '이 상품명으로는 연관 검색어를 찾지 못했습니다. 상품의 종류가 드러나는 말을 넣어 보세요. (예: 남성 라운드 니트)' }
-        : { ok: true, text: `${r.tags.length}개 · 쿠팡 자동완성 ${r.sources.coupang}개${r.sources.naver ? ` + 네이버 연관 검색어 ${r.sources.naver}개` : ''} (검색한 말: ${r.seeds.join(', ')})` });
+        : { ok: r.sources.coupang > 0, text: `${r.tags.length}개 · 쿠팡 자동완성 ${r.sources.coupang}개${r.sources.naver ? ` + 네이버 연관 검색어 ${r.sources.naver}개` : ''} (검색한 말: ${r.seeds.join(', ')})`
+          + (r.sources.coupang === 0 ? ' — 쿠팡 자동완성을 읽지 못해 네이버 검색어로 채웠습니다. 쇼크트리AI 확장프로그램(최신)을 설치하고 쿠팡 탭을 하나 열어 두면 쿠팡 자동완성만으로 채워집니다.' : '') });
     } catch (e: any) {
       setNote({ ok: false, text: e?.message || '태그를 가져오지 못했습니다.' });
     } finally {
