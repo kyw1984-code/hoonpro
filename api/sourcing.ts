@@ -2544,6 +2544,8 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
       }
     }
     diagParts.push(`브라우저 수집: ${browserPages.length}쪽 중 ${parsedPages}쪽, 리뷰 ${reviews.length}개`);
+    // 어느 길로 받았는지 남긴다 — 서버 수집과 구분하려고 (개수만, 리뷰 본문은 남기지 않는다)
+    if (reviews.length > 0) console.info("[리뷰] 브라우저 수집", { productId, pages: browserPages.length, parsedPages, reviews: reviews.length });
     // 받긴 했는데 한 건도 못 읽었으면 생김새만 남긴다 (리뷰 본문은 남기지 않는다)
     if (reviews.length === 0) console.warn("[리뷰] 브라우저 수집 파싱 0건 → 서버 수집", { productId, shape: describeJson(browserPages[0]).slice(0, 400) });
   }
