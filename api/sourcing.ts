@@ -424,6 +424,66 @@ async function handleTagSuggest(req: VercelRequest, res: VercelResponse, decoded
   });
 }
 
+/**
+ * 태그AI — 쿠팡 자동완성 후보 가운데 이 상품과 관계없는 것을 거른다.
+ *
+ * 자동완성은 친 말 뒤에 무엇이든 이어 붙인다. '남자 라운드넥'을 치면 '남자 라운드넥 가디건'·
+ * '남자 겨울 라운드넥잠옷'도 나온다. 글자가 겹치는지만으로는 못 거른다 — 맨투맨을 파는데
+ * 가디건·잠옷·팬츠 검색어를 태그로 달면 엉뚱한 손님만 온다. 그래서 상품명과 후보를 함께
+ * 보여주고 "이 상품을 찾는 사람이 칠 말인가"를 묻는다. 묻는 데 실패하면 거르지 않고 그대로 돌려준다.
+ */
+async function handleTagFilter(req: VercelRequest, res: VercelResponse, decoded: any) {
+  const name = String(req.body?.name ?? "").trim().slice(0, 120);
+  const candidates = normalizeTags(Array.isArray(req.body?.candidates) ? req.body.candidates.map(String) : [], 80);
+  if (!name || candidates.length === 0) return res.status(400).json({ error: "상품명과 후보가 필요합니다." });
+  const apiKey = (process.env.OPENAIAPIKEY || process.env.OPENAI_API_KEY || "").trim();
+  if (!apiKey) return res.status(200).json({ kept: candidates, removed: [], filtered: false });
+  const model = String(process.env.OPENAI_TEXT_MODEL || "gpt-4.1-mini");
+  const prompt = `쿠팡에 올릴 상품의 검색어(태그)를 고릅니다.
+
+[상품명]
+${name}
+
+[후보 검색어]
+${candidates.map((c, i) => `${i + 1}. ${c}`).join("\n")}
+
+이 상품을 사려는 사람이 실제로 칠 만한 검색어만 남기세요. 아래에 해당하면 뺍니다.
+- 다른 품목을 찾는 말 (상품명에 없는 품목: 예를 들어 맨투맨 상품인데 가디건·잠옷·팬츠·바지·점퍼·니트·후리스)
+- 상품과 맞지 않는 속성 (겨울 상품인데 여름·반팔, 남성 상품인데 여성 등)
+- 다른 브랜드 이름이 든 말
+- 상품명만으로는 맞는지 알 수 없는 용도·소재 (작업용, 벌룬핏 등 상품명에 근거가 없는 것)
+상품명에 있는 품목·대상·계절·형태를 가리키는 말, 그리고 그 품목의 흔한 다른 이름(맨투맨=스웻셔츠=긴팔티)은 남깁니다.
+
+반드시 아래 JSON만 반환: {"keep":[남길 후보의 번호들]}`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    const r = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0, response_format: { type: "json_object" } }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.json();
+    await logCost(decoded?.userId ?? null, "tag-filter", model, { inputTokens: data?.usage?.prompt_tokens, outputTokens: data?.usage?.completion_tokens });
+    const parsed = JSON.parse(data?.choices?.[0]?.message?.content || "{}");
+    const keep = new Set<number>((Array.isArray(parsed.keep) ? parsed.keep : []).map((n: unknown) => Number(n)).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= candidates.length));
+    // 한 개도 안 남겼으면 답이 잘못된 것으로 보고 거르지 않는다
+    if (keep.size === 0) return res.status(200).json({ kept: candidates, removed: [], filtered: false });
+    return res.status(200).json({
+      kept: candidates.filter((_, i) => keep.has(i + 1)),
+      removed: candidates.filter((_, i) => !keep.has(i + 1)),
+      filtered: true,
+    });
+  } catch (e: any) {
+    console.warn("[태그] 관계없는 검색어 거르기 실패 — 그대로 돌려줌", { detail: String(e?.message ?? e).slice(0, 120) });
+    return res.status(200).json({ kept: candidates, removed: [], filtered: false });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleKeywords(req: VercelRequest, res: VercelResponse) {
   const seed = typeof req.query.seed === "string" ? req.query.seed.trim() : "";
   const category = typeof req.query.category === "string" ? req.query.category.trim() : "";
@@ -3167,7 +3227,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "OPTIONS") return res.status(200).end();
   const type = typeof req.query.type === "string" ? req.query.type : "";
   // POST는 확장프로그램이 읽어 온 쿠팡 화면을 받는 두 곳(products·reviews)과 태그 추천뿐이다
-  if (req.method !== "GET" && !(req.method === "POST" && (type === "products" || type === "reviews" || type === "tag-suggest"))) return res.status(405).json({ error: "Method not allowed" });
+  if (req.method !== "GET" && !(req.method === "POST" && (type === "products" || type === "reviews" || type === "tag-suggest" || type === "tag-filter"))) return res.status(405).json({ error: "Method not allowed" });
 
   // 크론은 CRON_SECRET으로 자체 인증. 실행 기록은 관리자 [시스템 상태]에 남는다.
   if (type === "cron") return await runCron(supabase, "sourcing-cron", res, () => handleCron(req, res));
@@ -3199,7 +3259,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     reviews: "review",
     rankwatch: "ranktracker",
   };
-  const tab = type === "tag-suggest" && req.query.from === "tag" ? "tag" : TAB_OF_TYPE[type];
+  const tab = type === "tag-filter" || (type === "tag-suggest" && req.query.from === "tag") ? "tag" : TAB_OF_TYPE[type];
   if (tab) {
     const blocked = await tabDisabledMessage(supabase, tab, decoded?.isAdmin === true);
     if (blocked) return res.status(403).json({ error: blocked });
@@ -3207,6 +3267,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (type === "keywords") return handleKeywords(req, res);
   if (type === "tag-suggest") return handleTagSuggest(req, res, decoded);
+  if (type === "tag-filter") return handleTagFilter(req, res, decoded);
   if (type === "trend") return handleTrend(req, res, decoded?.isAdmin === true);
   if (type === "briefing") return handleBriefing(req, res, decoded);
   if (type === "products") return handleProducts(req, res, decoded);

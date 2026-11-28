@@ -596,6 +596,17 @@ export const coupangApi = {
     if (!res.ok) throw new Error(data?.error || '연관 검색어를 가져오지 못했습니다.');
     return data as { tags: string[]; seeds: string[]; sources: { coupang: number; naver: number }; cached: boolean };
   },
+  /** 태그AI — 자동완성 후보에서 이 상품과 관계없는 검색어를 거른다 (api/sourcing) */
+  tagFilter: async (body: { name: string; candidates: string[] }) => {
+    const res = await fetch('/api/sourcing?type=tag-filter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || '검색어를 거르지 못했습니다.');
+    return data as { kept: string[]; removed: string[]; filtered: boolean };
+  },
   /** 제품 사진 + 카테고리 속성 목록 → 검색필터 값 (api/ai) */
   listingAttrs: async (body: { images: string[]; attributes: Array<{ name: string; dataType?: string; basicUnit?: string }>; productName?: string; hint?: string }) => {
     const token = getToken();
