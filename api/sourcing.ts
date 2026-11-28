@@ -748,6 +748,10 @@ async function fetchViaUnlocker(
   // 버려서, "len=177"만 보고는 쿠팡이 막은 것인지 Bright Data가 거절한 것인지
   // 구분할 수가 없었다. 화면에는 관리자에게만 보여주고 로그에는 늘 남긴다.
 ): Promise<{ ok: boolean; html?: string; error?: string; status?: number; snippet?: string }> {
+  // 쿠팡은 한국 주소에서 나가게 한다. 나라를 정하지 않으면 해외 주소로 나가는데, 쿠팡이 그걸
+  // 막은 화면을 주고 Bright Data는 'expect_element'로 버려 빈 응답이 된다. 한국 주소로 바꾸자
+  // 같은 시각에 바로 2MB짜리 정상 화면이 왔다 (2026-11-28, 핫팩·오버핏맨투맨).
+  const useCountry = country ?? (/^https:\/\/([a-z0-9-]+\.)?coupang\.com\//i.test(targetUrl) ? "kr" : undefined);
   let lastError = "Bright Data 호출 실패";
   let lastStatus: number | undefined;
   let lastSnippet: string | undefined;
@@ -769,7 +773,7 @@ async function fetchViaUnlocker(
           zone: BRIGHTDATA_UNLOCKER_ZONE,
           url: targetUrl,
           format: "raw",
-          ...(country ? { country } : {}),
+          ...(useCountry ? { country: useCountry } : {}),
           ...(extraHeaders && Object.keys(extraHeaders).length ? { headers: extraHeaders } : {}),
         }),
         signal: ctrl.signal,
@@ -797,6 +801,8 @@ async function fetchViaUnlocker(
         }
         lastStatus = res.status;
         lastSnippet = (html || "").slice(0, 300);
+        // "A global adaptive rate limit has been applied" — Bright Data가 잠깐 쉬라는 것이다. 바로 다시 부르면 또 걸린다
+        if (html && /rate limit/i.test(html) && attempt < retries) await new Promise(r => setTimeout(r, 5000));
         lastError = html
           ? `Bright Data 응답이 비정상적으로 작습니다 (len=${html.length}). 잠시 후 다시 시도해주세요.`
           : "쿠팡이 빈 응답을 돌려줬습니다 (차단으로 보입니다). 잠시 후 다시 시도해주세요.";
@@ -2200,17 +2206,9 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
     // 같은 차단에 세 번 부딪힐 뿐이라, 3·6·9초로 벌려 네 번 부른다.
     // 검색 화면은 보통 10초 안에 온다. 한 번에 60초씩 기다리면 막힌 호출 하나가 화면을
     // 통째로 붙든다 — 20초에 끊고 다시 부른다.
-    let result = await fetchViaUnlocker(url, 1, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 2000, 20_000);
-    // 60개짜리 주소가 빈 응답이면, 사람이 검색창에 쳤을 때의 주소(36개)로 한 번 더 부른다.
-    // 쿠팡이 정렬·개수를 붙인 주소만 골라 막는 것인지 가려내려는 것이기도 하다 — 어느 쪽이 통했는지 남긴다.
-    if (!result.ok) {
-      const plain = `https://www.coupang.com/np/search?component=&q=${encodeURIComponent(keyword)}&channel=user`;
-      // Bright Data가 'expect_element'(받은 화면이 검색 결과가 아님 = 쿠팡이 막은 화면)로 거절한다.
-      // 한국 주소에서 나가게 해서 다시 불러 본다 — 통하는지 기록으로 가린다.
-      const second = await fetchViaUnlocker(plain, 1, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 1500, 25_000, "kr");
-      console.warn("[소싱] 기본 주소 + 한국 주소로 다시 시도", { keyword, firstError: String(result.error ?? "").slice(0, 80), plainOk: second.ok, plainLen: second.html?.length ?? 0, plainError: String(second.error ?? "").slice(0, 80) });
-      if (second.ok) result = second;
-    }
+    // 한국 주소로 나가면 화면이 2MB쯤 되고 받는 데 20초 넘게 걸리는 때가 있다 — 45초까지 기다린다.
+    // 세 번까지 부른다 (함수 상한 300초 안: 45초 × 3 + 쉬는 시간).
+    const result = await fetchViaUnlocker(url, 2, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 3000, 45_000);
     if (result.ok) {
       const p = parseCoupangSearch(result.html!);
       parseDebug = p.diagnostics;
