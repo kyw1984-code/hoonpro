@@ -180,17 +180,20 @@ chrome.runtime.onConnect.addListener(port => {
     if (!keyword) return send({ kind: 'error', message: '검색어가 없습니다.', reason: 'nokeyword' });
     // 사람이 검색창에 쳤을 때 열리는 주소 그대로. 정렬·개수(&sorter=…&listSize=60)를 붙인 주소는
     // 쿠팡이 403으로 거절했다 — 서버 수집에서 같은 시각 이 모양만 통하는 것을 확인했다.
-    const url = SHOP + '/np/search?component=&q=' + encodeURIComponent(keyword) + '&channel=user';
+    // 2쪽부터는 사람이 아래쪽 번호를 눌렀을 때처럼 쪽 번호만 붙인다 (1.3.8부터, 최대 5쪽)
+    const page = Math.min(5, Math.max(1, Math.round(Number(msg.page) || 1)));
+    const url = SHOP + '/np/search?component=&q=' + encodeURIComponent(keyword) + '&channel=user' + (page > 1 ? '&page=' + page : '');
     // 왜 못 읽었는지 짧게 남긴다 (상태·길이만, 화면 내용은 남기지 않는다) — 고칠 수 있게
     const why = [];
     try {
       const tabId = await shopTab(why);
-      const [r] = await fetchInShop(tabId, [url]);
+      // 뒤쪽은 앞쪽 검색 화면에서 넘어온 것처럼 출처를 밝힌다
+      const [r] = await fetchInShop(tabId, [url], page > 1 ? SHOP + '/np/search?component=&q=' + encodeURIComponent(keyword) + '&channel=user' : undefined);
       if (!r) return send({ kind: 'error', reason: why.concat('noresult').join(',') });
       // 쿠팡이 막았으면 더 두드리지 않는다 — 다시 부를수록 차단이 길어진다
       if (isBlockPage(r)) return send({ kind: 'error', reason: why.concat('blocked:' + r.status).join(',') });
       if (!looksLikeSearch(r.text)) return send({ kind: 'error', reason: why.concat('intab:' + r.status + ' len=' + String(r.text || '').length).join(',') });
-      send({ kind: 'done', html: r.text, mode: 'intab', reason: why.join(',') });
+      send({ kind: 'done', html: r.text, mode: 'intab', page, reason: why.join(',') });
     } catch (e) {
       send({ kind: 'error', message: '쿠팡 검색 중 오류', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
     }

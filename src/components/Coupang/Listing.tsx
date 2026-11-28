@@ -6,9 +6,18 @@
  * 묻는다. 출고지·반품지·A/S 같은 것은 기본 설정에 한 번 저장해 두고 재사용한다.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Plus, RefreshCw, Save, Search, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Check, Loader2, Plus, RefreshCw, Save, Search, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { coupangApi, type ListingMeta, type ListingPlace, type ListingReturnPlace, type ListingRow, type ListingSettings } from '../../lib/coupang';
 import { getUser } from '../../lib/auth';
+import { coupangTagsFromName } from '../../lib/tagSuggest';
+
+/** 쿠팡 검색어(태그) 한도 — 윙과 같다: 20개, 한 개에 20자 */
+const TAG_MAX = 20;
+const TAG_LEN = 20;
+/** 작성하던 내용을 이 브라우저에 잠깐 둔다 — 창을 닫거나 다른 메뉴에 다녀와도 이어 쓸 수 있게 */
+const DRAFT_KEY = 'hoonpro_listing_draft';
+/** 옵션 조합으로 한 번에 만드는 한도 */
+const OPTION_MAX = 100;
 
 const DELIVERY_COMPANIES: Array<{ code: string; name: string }> = [
   { code: 'CJGLS', name: 'CJ대한통운' }, { code: 'HANJIN', name: '한진택배' }, { code: 'LOTTE', name: '롯데택배' },
@@ -125,6 +134,14 @@ export function Listing() {
   const [deliveryCharge, setDeliveryCharge] = useState('0');
   const [returnCharge, setReturnCharge] = useState('3000');
   const [outboundDays, setOutboundDays] = useState('1');
+  // 배송비 종류 — 윙과 같다: 무료 / 유료 / 조건부 무료
+  const [deliveryType, setDeliveryType] = useState<'FREE' | 'NOT_FREE' | 'CONDITIONAL_FREE'>('FREE');
+  const [freeOver, setFreeOver] = useState('');
+  const [remoteArea, setRemoteArea] = useState(false);
+  // 옵션 값을 쉼표로 적어 조합을 한 번에 만든다 (윙의 '옵션목록 만들기'), 가격·재고는 한 번에 넣는다
+  const [optionValues, setOptionValues] = useState<Record<string, string>>({});
+  const [bulk, setBulk] = useState({ salePrice: '', originalPrice: '', stock: '' });
+  const [draftFound, setDraftFound] = useState<any>(null);
   const [searchTags, setSearchTags] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // 상품 주요 정보 (윙의 같은 이름 구간) — 기본값은 윙 기본값과 같다
@@ -343,7 +360,9 @@ export function Listing() {
       setProductName(r.name);
       appliedBrand.current = brand.trim() && r.name.startsWith(brand.trim() + ' ') ? brand.trim() : '';
       setNameSuggest({ candidates: r.candidates, keywords: r.keywords, productType: r.productType });
-      if (!latest.current.searchTags.trim() && r.keywords.length) setSearchTags(r.keywords.slice(0, 20).join(', '));
+      // 사진에서 뽑은 검색어는 쿠팡 자동완성을 못 읽었을 때만 쓴다 — 먼저 채워 두면 자동완성이 들어갈 자리가 없다
+      const fallbackTags = () => { if (!latest.current.searchTags.trim() && r.keywords.length) setSearchTags(r.keywords.filter(k => k.length <= TAG_LEN).slice(0, TAG_MAX).join(', ')); };
+      if (!auto) fallbackTags();
       setNameBusy(false);
       if (auto) {
         // 한 번에 끝까지: 카테고리 → (검색필터·고시는 applyMeta가) → 검색 태그 20개
@@ -354,6 +373,7 @@ export function Listing() {
           await fillTags(r.name, r.productType, true);
           setAutoStep(null);
         }
+        setTimeout(fallbackTags, 0);
       }
     } catch (e: any) {
       if (!auto) alert(e?.message || '상품명을 만들지 못했습니다.');
@@ -361,26 +381,33 @@ export function Listing() {
       setNameBusy(false);
     }
   };
-  /** 태그 20개 채우기: 상품명·제품 유형에서 시드를 뽑아 쿠팡 자동완성 + 네이버 연관 키워드로 채운다 */
+  /**
+   * 태그 20개 채우기 — 태그AI와 같은 방법. 확장프로그램으로 쿠팡 자동완성을 읽어 상품과 관계없는 것을 거르고,
+   * 모자라면 상품명 단어 조합으로 채운다. 확장프로그램이 없으면 서버가 대신 읽는다(쿠팡이 막으면 네이버 검색어).
+   */
   const fillTags = async (name = latest.current.productName, productType = nameSuggest?.productType ?? '', auto = false) => {
     if (tagBusy) return;
     const current = latest.current.searchTags.split(/[,\n]/).map(t => t.trim()).filter(Boolean);
-    if (auto && current.length >= 20) return;
-    const seeds: string[] = [];
-    if (productType) seeds.push(productType);
-    const nameWords = name.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
-    if (nameWords.length >= 2) { seeds.push(nameWords.slice(0, 2).join(' ')); seeds.push(nameWords.slice(1, 3).join(' ')); }
-    if (nameWords.length >= 1) seeds.push(nameWords[nameWords.length - 1]);
-    current.slice(0, 2).forEach(t => seeds.push(t));
-    const uniq = [...new Set(seeds.map(s => s.trim()).filter(Boolean))].slice(0, 5);
-    if (uniq.length === 0) { if (!auto) alert('상품명을 먼저 적어주세요.'); return; }
+    if (auto && current.length >= TAG_MAX) return;
+    if (!name.trim()) { if (!auto) alert('상품명을 먼저 적어주세요.'); return; }
+    const room = Math.max(0, TAG_MAX - current.length);
+    if (room === 0) { setTagNote(`이미 ${TAG_MAX}개입니다. 바꾸려면 지우고 다시 눌러 주세요.`); return; }
     setTagBusy(true);
     setTagNote(null);
     try {
-      const r = await coupangApi.listingTagSuggest({ seeds: uniq, exclude: current, limit: Math.max(0, 20 - current.length) });
-      const merged = [...current, ...r.tags].slice(0, 20);
+      const got = await coupangTagsFromName(name, room, { exclude: current, maxLen: TAG_LEN, from: 'listing' });
+      if (got.tags) {
+        const merged = [...current, ...got.tags].slice(0, TAG_MAX);
+        setSearchTags(merged.join(', '));
+        setTagNote(`${merged.length}/${TAG_MAX}개 · 쿠팡 자동완성 ${got.fromCoupang}개${got.filled > 0 ? ` + 상품명 단어 조합 ${got.filled}개` : ''}${got.filtered && got.removed > 0 ? ` · 상품과 관계없는 검색어 ${got.removed}개는 뺐습니다` : ''}`);
+        return;
+      }
+      const seeds = [...new Set([...got.seeds, productType].map(x => x.trim()).filter(Boolean))].slice(0, 8);
+      const r = await coupangApi.listingTagSuggest({ seeds, cores: got.cores, exclude: current, limit: room }, 'listing', got.why);
+      const merged = [...current, ...r.tags.filter(t => t.length <= TAG_LEN)].slice(0, TAG_MAX);
       setSearchTags(merged.join(', '));
-      setTagNote(`${merged.length}/20개 · 쿠팡 연관 검색어 ${r.sources.coupang}개 + 네이버 검색량 상위 ${r.sources.naver}개 (기준 단어: ${r.seeds.join(', ')})`);
+      setTagNote(`${merged.length}/${TAG_MAX}개 · 쿠팡 자동완성 ${r.sources.coupang}개${r.sources.naver ? ` + 네이버 연관 검색어 ${r.sources.naver}개` : ''}`
+        + (r.sources.coupang === 0 ? ' — 쇼크트리AI 확장프로그램(최신)을 설치하고 쿠팡 탭을 하나 열어 두면 쿠팡 자동완성만으로 채워집니다.' : ''));
     } catch (e: any) {
       setTagNote(e?.message || '연관 검색어를 가져오지 못했습니다.');
     } finally {
@@ -391,14 +418,68 @@ export function Listing() {
     setImages(urls);
     if (urls.length > 0 && images.length === 0) void suggestName(urls, true);
   };
+  const resetForm = () => {
+    setProductName(''); setBrand(''); setCategory(null); setCategoryCodeInput(''); setMeta(null); setNotices({}); setItems([emptyItem()]); setImages([]); setDetailImages([]); setSearchTags(''); setNameSuggest(null); nameAutoDone.current = false; setFilters({}); setFilterNote(null); appliedBrand.current = ''; setNoticeNote(null); setAutoStep(null); setManufacturer(''); setCertMode('none'); setCertType(''); setCertCode(''); setParallelImport(false); setAdultOnly(false); setMaxPerPerson(''); setSaleEnd(''); setTaxFree(false);
+    setOptionValues({}); setBulk({ salePrice: '', originalPrice: '', stock: '' }); setTagNote(null); setUseOptions(false); setOptionAttrs([]);
+    try { localStorage.removeItem(DRAFT_KEY); } catch { /* 저장이 막힌 브라우저 */ }
+  };
+  // 작성하던 내용 — 처음 열 때 있으면 이어 쓸지 묻고, 쓰는 동안에는 조금씩 저장한다
+  const draftReady = useRef(false);
+  useEffect(() => {
+    try {
+      const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+      if (d && (d.productName || d.images?.length) && Date.now() - (d.at || 0) < 7 * 86400_000) setDraftFound(d); else draftReady.current = true;
+    } catch { draftReady.current = true; }
+  }, []);
+  const restoreDraft = () => {
+    const d = draftFound;
+    if (d) {
+      setProductName(d.productName ?? ''); setBrand(d.brand ?? ''); appliedBrand.current = d.brand && String(d.productName ?? '').startsWith(d.brand + ' ') ? d.brand : '';
+      setCategory(d.category ?? null); setCategoryCodeInput(d.category?.code ?? ''); setMeta(d.meta ?? null); setNotices(d.notices ?? {});
+      setUseOptions(!!d.useOptions); setOptionAttrs(d.optionAttrs ?? []); setItems(Array.isArray(d.items) && d.items.length ? d.items : [emptyItem()]);
+      setImages(d.images ?? []); setDetailImages(d.detailImages ?? []); setSearchTags(d.searchTags ?? ''); setFilters(d.filters ?? {});
+      setDeliveryType(d.deliveryType ?? 'FREE'); setDeliveryCharge(d.deliveryCharge ?? '0'); setFreeOver(d.freeOver ?? ''); setReturnCharge(d.returnCharge ?? '3000'); setOutboundDays(d.outboundDays ?? '1'); setRemoteArea(!!d.remoteArea);
+      setManufacturer(d.manufacturer ?? ''); setOptionValues(d.optionValues ?? {});
+      nameAutoDone.current = true;
+    }
+    setDraftFound(null); draftReady.current = true;
+  };
+  const dropDraft = () => { try { localStorage.removeItem(DRAFT_KEY); } catch { /* 저장이 막힌 브라우저 */ } setDraftFound(null); draftReady.current = true; };
+  useEffect(() => {
+    if (!draftReady.current) return;
+    const t = setTimeout(() => {
+      try {
+        if (!productName.trim() && images.length === 0) { localStorage.removeItem(DRAFT_KEY); return; }
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ at: Date.now(), productName, brand, category, meta, notices, useOptions, optionAttrs, items, images, detailImages, searchTags, filters, deliveryType, deliveryCharge, freeOver, returnCharge, outboundDays, remoteArea, manufacturer, optionValues }));
+      } catch { /* 용량이 찼거나 저장이 막혔다 — 없어도 등록은 된다 */ }
+    }, 800);
+    return () => clearTimeout(t);
+  }, [productName, brand, category, meta, notices, useOptions, optionAttrs, items, images, detailImages, searchTags, filters, deliveryType, deliveryCharge, freeOver, returnCharge, outboundDays, remoteArea, manufacturer, optionValues]);
+
+  /** 옵션 값(쉼표 구분)을 조합해 옵션 목록을 한 번에 만든다. 이미 적어 둔 같은 조합의 가격·재고는 지킨다 */
+  const buildOptions = () => {
+    const lists = optionAttrs.map(a => [...new Set((optionValues[a] ?? '').split(/[,\n]/).map(v => v.trim()).filter(Boolean))]);
+    if (lists.length === 0 || lists.some(l => l.length === 0)) { alert('옵션 항목마다 값을 쉼표로 적어주세요. 예: 블랙, 화이트'); return; }
+    let combos: string[][] = [[]];
+    for (const l of lists) combos = combos.flatMap(c => l.map(v => [...c, v]));
+    if (combos.length > OPTION_MAX) { alert(`옵션 조합이 ${combos.length}개입니다. 한 번에 ${OPTION_MAX}개까지 만들 수 있습니다 — 값을 줄여주세요.`); return; }
+    setItems(prev => {
+      const keyOf = (attrs: Record<string, string>) => optionAttrs.map(a => attrs[a] ?? '').join('|');
+      const old = new Map(prev.map(it => [keyOf(it.attributes), it]));
+      const seed = prev.find(it => it.salePrice) ?? prev[0];
+      return combos.map(c => {
+        const attributes = Object.fromEntries(optionAttrs.map((a, i) => [a, c[i]]));
+        const had = old.get(keyOf(attributes));
+        return had ? { ...had, attributes } : { ...emptyItem(), attributes, salePrice: bulk.salePrice || seed?.salePrice || '', originalPrice: bulk.originalPrice || seed?.originalPrice || '', stock: bulk.stock || seed?.stock || '100' };
+      });
+    });
+  };
+  const applyBulk = () => setItems(prev => prev.map(it => ({ ...it, ...(bulk.salePrice ? { salePrice: bulk.salePrice } : {}), ...(bulk.originalPrice ? { originalPrice: bulk.originalPrice } : {}), ...(bulk.stock ? { stock: bulk.stock } : {}) })));
+
   const patchItem = (id: string, p: Partial<ItemRow>) => setItems(prev => prev.map(it => (it.id === id ? { ...it, ...p } : it)));
 
-  const submit = async () => {
-    if (submitting) return;
-    if (!category) { alert('[카테고리 찾기]를 먼저 눌러주세요.'); return; }
-    const missingNotice = noticeList.filter(n => n.required && !String(notices[`${n.category}|${n.name}`] ?? '').trim());
-    if (missingNotice.length) { alert(`고시정보가 비었습니다: ${missingNotice.map(n => n.name).join(', ')}\n모르면 "상세페이지 참조"라고 적어도 됩니다.`); return; }
-    if (!returnPlace) { alert('기본 설정에서 반품지를 고르세요.'); return; }
+  const submit = async (requestApproval = true) => {
+    if (submitting || !category || !returnPlace || todo.length > 0) return;
     setSubmitting(true);
     try {
       const body = {
@@ -420,7 +501,10 @@ export function Listing() {
         notices: noticeList.map(n => ({ category: n.category, name: n.name, content: notices[`${n.category}|${n.name}`] ?? '' })).filter(n => n.content.trim()),
         filters: Object.fromEntries(Object.entries(filters).filter(([k, v]) => v.trim() && !(useOptions && optionAttrs.includes(k)))),
         searchTags: searchTags.split(/[,\n]/).map(t => t.trim()).filter(Boolean),
-        deliveryCharge: Number(deliveryCharge) || 0,
+        deliveryChargeType: deliveryType,
+        deliveryCharge: deliveryType === 'FREE' ? 0 : Number(deliveryCharge) || 0,
+        freeShipOverAmount: deliveryType === 'CONDITIONAL_FREE' ? Number(freeOver) || 0 : 0,
+        remoteAreaDeliverable: remoteArea,
         returnCharge: Number(returnCharge) || 0,
         outboundDays: Number(outboundDays) || 1,
         manufacturer: manufacturer.trim(),
@@ -431,11 +515,13 @@ export function Listing() {
         maximumBuyForPerson: Number(maxPerPerson) || 0,
         saleEndedAt: saleEnd || null,
         taxFree,
-        requestApproval: true,
+        requestApproval,
       };
       const r = await coupangApi.listingCreate(body);
-      alert(`쿠팡에 등록 요청했습니다.\n등록상품ID ${r.sellerProductId}\n승인에는 보통 몇 시간~하루가 걸립니다. [등록 내역]에서 상태를 확인하세요.`);
-      setProductName(''); setBrand(''); setCategory(null); setCategoryCodeInput(''); setMeta(null); setNotices({}); setItems([emptyItem()]); setImages([]); setDetailImages([]); setSearchTags(''); setNameSuggest(null); nameAutoDone.current = false; setFilters({}); setFilterNote(null); appliedBrand.current = ''; setNoticeNote(null); setAutoStep(null); setManufacturer(''); setCertMode('none'); setCertType(''); setCertCode(''); setParallelImport(false); setAdultOnly(false); setMaxPerPerson(''); setSaleEnd(''); setTaxFree(false);
+      alert(requestApproval
+        ? `쿠팡에 등록 요청했습니다.\n등록상품ID ${r.sellerProductId}\n승인에는 보통 몇 시간~하루가 걸립니다. [등록 내역]에서 상태를 확인하세요.`
+        : `쿠팡 윙에 임시저장했습니다.\n등록상품ID ${r.sellerProductId}\n윙 → 상품관리 → 상품 조회/수정에서 내용을 확인한 뒤 [판매요청]을 누르면 승인 심사가 시작됩니다.`);
+      resetForm();
       void loadRows();
     } catch (e: any) {
       alert(e?.message || '등록 실패');
@@ -446,6 +532,35 @@ export function Listing() {
   };
 
   const settingsIncomplete = !settings.wingUserId || !settings.outboundCode || !settings.returnCenterCode || !settings.afterServicePhone;
+  const tagList = searchTags.split(/[,\n]/).map(t => t.trim()).filter(Boolean);
+  // 등록 전에 남은 일 — 누르고 나서 알림창으로 하나씩 알려 주는 대신 미리 다 보여 준다
+  const todo: string[] = [];
+  if (settingsIncomplete || !returnPlace) todo.push('기본 설정 (윙 ID·출고지·반품지·A/S 연락처)');
+  if (images.length === 0) todo.push('대표 이미지');
+  if (!productName.trim()) todo.push('상품명');
+  if (!category) todo.push('카테고리');
+  if (meta) {
+    if (useOptions && optionAttrs.length === 0) todo.push('옵션 항목 (또는 "옵션 있음" 해제)');
+    if (useOptions && items.some(it => optionAttrs.some(a => !(it.attributes[a] ?? '').trim()))) todo.push('옵션 값');
+    if (items.some(it => !(Number(it.salePrice) > 0))) todo.push('판매가');
+    if (items.some(it => it.stock === '')) todo.push('재고');
+    if (items.some(it => it.originalPrice && Number(it.originalPrice) < Number(it.salePrice))) todo.push('정가는 판매가보다 같거나 커야 합니다');
+    if (detailImages.length === 0) todo.push('상세페이지 이미지');
+    const emptyNotice = noticeList.filter(n => n.required && !String(notices[`${n.category}|${n.name}`] ?? '').trim()).length;
+    if (emptyNotice > 0) todo.push(`상품정보 제공고시 ${emptyNotice}칸 (모르면 "상세페이지 참조")`);
+    if (deliveryType !== 'FREE' && !(Number(deliveryCharge) > 0)) todo.push('배송비');
+    if (deliveryType === 'CONDITIONAL_FREE' && !(Number(freeOver) > 0)) todo.push('무료배송 기준 금액');
+    if (tagList.length > TAG_MAX) todo.push(`검색 태그는 ${TAG_MAX}개까지 (지금 ${tagList.length}개)`);
+    if (tagList.some(t => t.length > TAG_LEN)) todo.push(`검색 태그 한 개는 ${TAG_LEN}자까지`);
+  }
+  // 어디까지 왔는지 — 윙의 등록 순서와 같은 다섯 걸음
+  const steps: Array<[string, boolean]> = [
+    ['사진', images.length > 0],
+    ['상품명 · 카테고리', !!productName.trim() && !!category],
+    ['옵션 · 가격', !!meta && items.every(it => Number(it.salePrice) > 0) && !(useOptions && items.some(it => optionAttrs.some(a => !(it.attributes[a] ?? '').trim())))],
+    ['상세페이지 · 고시', detailImages.length > 0 && noticeList.every(n => !n.required || String(notices[`${n.category}|${n.name}`] ?? '').trim())],
+    ['검색 태그', tagList.length > 0],
+  ];
 
   return (
     <div className="space-y-5">
@@ -516,8 +631,28 @@ export function Listing() {
 
       {/* ── 등록 폼 ── */}
       <div className="space-y-4 rounded-card border border-line bg-paper p-4">
-        <p className="font-semibold text-ink">새 상품 등록</p>
-        <ImagePicker required label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 올리면 사진을 분석해 훈프로 코칭 기준(강의 자료)의 상품명과 검색어 20개를 자동으로 만듭니다. 정사각형 500px 이상, 글자·테두리 없는 것이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold text-ink">새 상품 등록</p>
+          {(productName.trim() || images.length > 0) && <button type="button" onClick={() => { if (confirm('적은 내용을 모두 지우고 처음부터 다시 시작할까요?')) resetForm(); }} className="text-[11px] text-ink-3 underline hover:text-ink">처음부터 다시</button>}
+        </div>
+        {draftFound && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-accent/40 bg-accent/5 px-3 py-2">
+            <p className="text-[12px] text-ink">작성하던 상품이 있습니다{draftFound.productName ? <> — <span className="font-semibold">{String(draftFound.productName).slice(0, 40)}</span></> : null}</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={restoreDraft} className="rounded-control bg-accent px-3 py-1.5 text-[12px] font-semibold text-white hover:opacity-90">이어서 작성</button>
+              <button type="button" onClick={dropDraft} className="rounded-control border border-line px-3 py-1.5 text-[12px] font-semibold text-ink-2 hover:border-line-strong">새로 시작</button>
+            </div>
+          </div>
+        )}
+        <ol className="flex flex-wrap gap-x-4 gap-y-1 text-[12px]">
+          {steps.map(([label, done], i) => (
+            <li key={label} className={`inline-flex items-center gap-1 ${done ? 'text-positive' : 'text-ink-3'}`}>
+              <span className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-semibold ${done ? 'bg-positive text-white' : 'border border-line-strong'}`}>{done ? <Check className="h-3 w-3" /> : i + 1}</span>
+              {label}
+            </li>
+          ))}
+        </ol>
+        <ImagePicker required label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 올리면 사진을 분석해 상품명 → 카테고리 → 검색 태그 20개(쿠팡 자동완성)까지 자동으로 채웁니다. 정사각형 500px 이상, 글자·테두리 없는 것이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
         {/* 브랜드를 상품명보다 먼저 — 상품명 맨 앞에 브랜드가 들어가므로 먼저 적어야 자동 생성에 반영된다 */}
         <div className="md:w-72"><label className={labelCls}>브랜드</label><input value={brand} onChange={e => changeBrand(e.target.value)} placeholder="없으면 비워도 됩니다 (상품명 맨 앞에 자동으로 들어갑니다)" className={inputCls} /></div>
         <div>
@@ -541,7 +676,7 @@ export function Listing() {
                     ))}
                   </div>
                 )}
-                {nameSuggest.keywords.length > 0 && <p className="text-[11px] text-ink-3">검색어(태그) {nameSuggest.keywords.length}개를 검색 태그에 넣어 두었습니다 — 성별·계절·제품명을 앞뒤로 붙인 조합형입니다.</p>}
+                
               </div>
             )}
           </div>
@@ -572,6 +707,25 @@ export function Listing() {
                   </select>
                 )}
               </div>
+              {useOptions && optionAttrs.length > 0 && (
+                <div className="mb-2 space-y-2 rounded-card border border-line bg-paper-2 p-3">
+                  <p className="text-[11px] text-ink-3">옵션 값을 쉼표로 적고 [옵션 목록 만들기]를 누르면 조합이 한 번에 만들어집니다. (윙의 옵션 입력과 같습니다)</p>
+                  <div className="grid gap-2 md:grid-cols-2">
+                    {optionAttrs.map(a => (
+                      <label key={a} className="flex items-center gap-2 text-[12px] text-ink-2"><span className="w-20 shrink-0 truncate" title={a}>{a}</span>
+                        <input value={optionValues[a] ?? ''} onChange={e => setOptionValues(p => ({ ...p, [a]: e.target.value }))} placeholder={/색상|컬러/.test(a) ? '블랙, 화이트, 네이비' : /사이즈|크기/.test(a) ? 'M, L, XL' : '값1, 값2'} className={`${inputCls} bg-paper py-1.5`} />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="text-[11px] text-ink-3">판매가<input inputMode="numeric" value={bulk.salePrice} onChange={e => setBulk(b => ({ ...b, salePrice: e.target.value.replace(/\D/g, '') }))} className={`${inputCls} mt-0.5 w-28 bg-paper py-1.5 text-right`} /></label>
+                    <label className="text-[11px] text-ink-3">정가<input inputMode="numeric" value={bulk.originalPrice} onChange={e => setBulk(b => ({ ...b, originalPrice: e.target.value.replace(/\D/g, '') }))} className={`${inputCls} mt-0.5 w-28 bg-paper py-1.5 text-right`} /></label>
+                    <label className="text-[11px] text-ink-3">재고<input inputMode="numeric" value={bulk.stock} onChange={e => setBulk(b => ({ ...b, stock: e.target.value.replace(/\D/g, '') }))} className={`${inputCls} mt-0.5 w-20 bg-paper py-1.5 text-right`} /></label>
+                    <button type="button" onClick={buildOptions} className="rounded-control bg-accent px-3 py-2 text-[12px] font-semibold text-white hover:opacity-90">옵션 목록 만들기</button>
+                    <button type="button" onClick={applyBulk} disabled={!bulk.salePrice && !bulk.originalPrice && !bulk.stock} className="rounded-control border border-line bg-paper px-3 py-2 text-[12px] font-semibold text-ink-2 hover:border-line-strong disabled:opacity-50">가격·재고 전체 적용</button>
+                  </div>
+                </div>
+              )}
               <div className="overflow-x-auto rounded-card border border-line">
                 <table className="w-full text-sm">
                   <thead className="bg-paper-2 text-[11px] uppercase text-ink-3"><tr>
@@ -693,10 +847,20 @@ export function Listing() {
                 </div>
                 <div className="grid gap-2 px-3 py-2.5 md:grid-cols-[140px_1fr] md:items-center">
                   <span className="text-[12px] text-ink-2">배송 · 반품</span>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <label className="text-[11px] text-ink-3">배송비 (0이면 무료)<input inputMode="numeric" value={deliveryCharge} onChange={e => setDeliveryCharge(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 py-1.5`} /></label>
-                    <label className="text-[11px] text-ink-3">반품 배송비 (편도)<input inputMode="numeric" value={returnCharge} onChange={e => setReturnCharge(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 py-1.5`} /></label>
-                    <label className="text-[11px] text-ink-3">출고 소요일<input inputMode="numeric" value={outboundDays} onChange={e => setOutboundDays(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 py-1.5`} /></label>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-4 text-[12px] text-ink">
+                      {([['FREE', '무료배송'], ['NOT_FREE', '유료배송'], ['CONDITIONAL_FREE', '조건부 무료']] as const).map(([v, l]) => (
+                        <label key={v} className="inline-flex items-center gap-1"><input type="radio" name="dtype" checked={deliveryType === v} onChange={() => { setDeliveryType(v); if (v !== 'FREE' && !(Number(deliveryCharge) > 0)) setDeliveryCharge('3000'); }} /> {l}</label>
+                      ))}
+                      <label className="inline-flex items-center gap-1 text-ink-2"><input type="checkbox" checked={remoteArea} onChange={e => setRemoteArea(e.target.checked)} /> 제주·도서산간 배송 가능</label>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-4">
+                      {deliveryType !== 'FREE' && <label className="text-[11px] text-ink-3">배송비<input inputMode="numeric" value={deliveryCharge} onChange={e => setDeliveryCharge(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 py-1.5 ${missing(!(Number(deliveryCharge) > 0))}`} /></label>}
+                      {deliveryType === 'CONDITIONAL_FREE' && <label className="text-[11px] text-ink-3">얼마 이상 사면 무료<input inputMode="numeric" value={freeOver} onChange={e => setFreeOver(e.target.value.replace(/\D/g, ''))} placeholder="예: 30000" className={`${inputCls} mt-0.5 py-1.5 ${missing(!(Number(freeOver) > 0))}`} /></label>}
+                      <label className="text-[11px] text-ink-3">반품 배송비 (편도)<input inputMode="numeric" value={returnCharge} onChange={e => setReturnCharge(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 py-1.5`} /></label>
+                      <label className="text-[11px] text-ink-3">출고 소요일<input inputMode="numeric" value={outboundDays} onChange={e => setOutboundDays(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 py-1.5`} /></label>
+                    </div>
+                    {remoteArea && <p className="text-[11px] text-ink-3">제주·도서산간 추가 배송비는 윙의 출고지 설정 값을 따릅니다. 출고지에 그 설정이 없으면 쿠팡이 등록을 거절합니다.</p>}
                   </div>
                 </div>
               </div>
@@ -727,21 +891,37 @@ export function Listing() {
             {/* 검색 태그 */}
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className={`${labelCls} mb-0`}>검색 태그 <span className="font-normal text-ink-3">(쉼표 구분 · {searchTags.split(/[,\n]/).map(t => t.trim()).filter(Boolean).length}/20개)</span></label>
+                <label className={`${labelCls} mb-0`}>검색 태그 <span className="font-normal text-ink-3">(쉼표 구분 · {tagList.length}/{TAG_MAX}개 · 한 개 {TAG_LEN}자까지)</span></label>
                 <button type="button" onClick={() => void fillTags()} disabled={tagBusy}
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-2 hover:text-ink disabled:opacity-50">
-                  {tagBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Search className="h-3 w-3" />} 쿠팡 연관 검색어로 20개 채우기
+                  {tagBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Search className="h-3 w-3" />} 쿠팡 자동완성으로 20개 채우기
                 </button>
               </div>
               <textarea value={searchTags} onChange={e => setSearchTags(e.target.value)} rows={3} placeholder="남자 니트, 남자 니트 가을, 남자 가을 니트 라운드 …" className={inputCls} />
-              <p className="mt-1 text-[11px] text-ink-3">{tagNote ?? '쿠팡 검색창의 연관 검색어(소비자가 실제로 치는 조합)를 긁어 와 채웁니다. 이미 적은 태그는 그대로 두고 빈 자리만 채웁니다.'}</p>
+              <p className="mt-1 text-[11px] text-ink-3">{tagNote ?? '쿠팡 검색창의 자동완성(소비자가 실제로 치는 말)을 읽어 상품과 관계없는 것은 빼고 채웁니다. 이미 적은 태그는 그대로 두고 빈 자리만 채웁니다.'}</p>
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
-              <p className="text-[12px] text-ink-3">등록 요청 후 쿠팡 승인에 보통 몇 시간~하루가 걸립니다. 지금은 판매자 배송(윙) 상품으로 등록됩니다.</p>
-              <button type="button" onClick={() => void submit()} disabled={submitting || settingsIncomplete} className="inline-flex shrink-0 items-center gap-2 rounded-control bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} 쿠팡에 등록 요청
-              </button>
+            <div className="space-y-3 border-t border-line pt-3">
+              {todo.length > 0 ? (
+                <div className="rounded-control border border-caution/40 bg-caution-soft px-3 py-2">
+                  <p className="text-[12px] font-semibold text-ink">등록 전에 {todo.length}가지가 남았습니다</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[12px] text-ink-2">{todo.map(t => <li key={t}>{t}</li>)}</ul>
+                </div>
+              ) : (
+                <p className="inline-flex items-center gap-1 text-[12px] font-semibold text-positive"><Check className="h-3.5 w-3.5" /> 필수 항목을 모두 채웠습니다.</p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[12px] text-ink-3">등록 요청 후 쿠팡 승인에 보통 몇 시간~하루가 걸립니다. 판매자 배송(윙) 상품으로 등록됩니다.</p>
+                <div className="flex shrink-0 gap-2">
+                  <button type="button" onClick={() => void submit(false)} disabled={submitting || todo.length > 0} title="쿠팡 윙에 저장만 하고 승인 요청은 하지 않습니다. 윙에서 확인한 뒤 판매요청을 누르세요."
+                    className="inline-flex items-center gap-2 rounded-control border border-line px-4 py-2.5 text-sm font-semibold text-ink-2 hover:border-line-strong disabled:opacity-60">
+                    <Save className="h-4 w-4" /> 윙에 임시저장
+                  </button>
+                  <button type="button" onClick={() => void submit(true)} disabled={submitting || todo.length > 0} className="inline-flex items-center gap-2 rounded-control bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
+                    {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} 쿠팡에 등록 요청
+                  </button>
+                </div>
+              </div>
             </div>
           </>
         )}

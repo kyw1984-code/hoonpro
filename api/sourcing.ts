@@ -945,6 +945,23 @@ function organicList<T extends { isAd: boolean; organicRank?: number | null }>(p
     .sort((a, b) => (a.organicRank as number) - (b.organicRank as number));
 }
 
+/**
+ * 검색 결과 뒤쪽을 앞쪽에 이어 붙인다. 자리(rank)와 자연 순위(organicRank)는 쪽 안에서 1부터
+ * 다시 세므로 앞쪽의 끝 번호만큼 밀어 준다. 앞쪽에 이미 나온 상품은 건너뛴다.
+ */
+function mergeSearchPages(first: ParsedProduct[], next: ParsedProduct[]): ParsedProduct[] {
+  const seen = new Set(first.map(p => p.productId));
+  const rankOff = first.reduce((m, p) => Math.max(m, p.rank || 0), 0);
+  const orgOff = first.reduce((m, p) => Math.max(m, p.organicRank ?? 0), 0);
+  const out = [...first];
+  for (const p of next) {
+    if (seen.has(p.productId)) continue;
+    seen.add(p.productId);
+    out.push({ ...p, rank: (p.rank || 0) + rankOff, ...(p.organicRank !== undefined ? { organicRank: p.organicRank === null ? null : p.organicRank + orgOff } : {}) });
+  }
+  return out;
+}
+
 function detectDelivery(s: string): ParsedProduct["deliveryType"] {
   const lower = s.toLowerCase();
   if (/logorocketmerchant|merchant_?rocket|seller_?rocket|판매자로켓|rocket_?growth|로켓그로스/.test(lower)) return "jet";
@@ -1467,16 +1484,17 @@ async function fetchSearchProducts(keyword: string, decoded: any): Promise<{
  * 페이지마다 일일 한도를 따로 센다 — 한 번 확인에 5배를 쓰면서 1회로 세면
  * 한도가 비용을 막는 구실을 못 한다.
  */
-async function fetchSearchPage(keyword: string, page: number, decoded: any): Promise<{
+async function fetchSearchPage(keyword: string, page: number, decoded: any, cachedOnly = false): Promise<{
   products: ParsedProduct[] | null;
-  /** 왜 멈췄는지. "한도에 걸려 그만둔 것"과 "결과가 거기서 끝난 것"은 전혀 다른 말이다 */
-  stop?: "limit" | "error";
+  /** 왜 멈췄는지. "한도에 걸려 그만둔 것"과 "결과가 거기서 끝난 것"은 전혀 다른 말이다. need는 보관된 것이 없어 화면(확장프로그램)이 읽어 와야 한다는 뜻 */
+  stop?: "limit" | "error" | "need";
   /** 이 페이지를 세고 난 뒤 남은 횟수. 깊은 조회는 페이지마다 한도를 쓴다 */
   remaining?: number | null;
 }> {
   const cacheKey = `cp:v5:${keyword.replace(/\s+/g, "")}:p${page}`;
   const cached = await cacheGet(cacheKey);
   if (cached && cached.ageMs < 3 * 3600 * 1000) return { products: cached.payload?.products || null };
+  if (cachedOnly) return { products: null, stop: "need" };
   if (!BRIGHTDATA_API_TOKEN) return { products: null, stop: "error" };
 
   let remaining: number | null = null;
@@ -1519,7 +1537,9 @@ async function fetchSearchPage(keyword: string, page: number, decoded: any): Pro
 /** 한 번에 훑을 최대 페이지 수. 60 × 5 = 300위까지 본다 */
 const RANK_MAX_PAGES = 5;
 
-async function checkRankNow(keyword: string, productId: string, decoded: any, deep = true): Promise<{
+async function checkRankNow(keyword: string, productId: string, decoded: any, deep = true, cachedOnly = false): Promise<{
+  /** 보관된 화면만 볼 때(cachedOnly), 다음에 읽어 와야 할 쪽 번호 */
+  needPage?: number;
   rankChecked: boolean;
   currentRank?: number | null;
   error?: string;
@@ -1529,6 +1549,11 @@ async function checkRankNow(keyword: string, productId: string, decoded: any, de
   /** 끝까지 못 보고 중간에 멈췄으면 그 이유. "300위 밖"과 "여기까지밖에 못 봤다"는 다른 말이다 */
   stoppedBy?: "limit" | "error";
 }> {
+  if (cachedOnly) {
+    // 확장프로그램이 읽어 보관해 둔 화면만 본다 — 없으면 그 쪽을 읽어 오라고 답한다 (외부 수집·한도 없음)
+    const c = await cacheGet(`cp:v5:${keyword.replace(/\s+/g, "")}`);
+    if (!(c && c.ageMs < 3 * 3600 * 1000 && c.payload?.products?.length)) return { rankChecked: false, needPage: 1 };
+  }
   const r = await fetchSearchProducts(keyword, decoded);
   if (!r.products) return { rankChecked: false, error: r.error, remaining: r.remaining };
 
@@ -1543,19 +1568,21 @@ async function checkRankNow(keyword: string, productId: string, decoded: any, de
   // 1페이지에 없으면 뒤 페이지를 이어서 본다. 찾는 즉시 멈춘다.
   const all = [...organic];
   let stoppedBy: "limit" | "error" | undefined;
+  let needPage: number | undefined;
   // 깊은 조회는 페이지마다 한도를 쓴다. 1페이지 시점의 남은 횟수를 그대로 돌려주면
   // 5회를 쓰고도 1회만 쓴 것처럼 보인다 — 마지막으로 확인한 값으로 갱신한다.
   let remaining = r.remaining ?? null;
   // 두 쪽씩 한꺼번에 부른다. 한 쪽씩 기다리면 5쪽까지 다섯 배 걸린다. 한꺼번에
   // 다 부르면 2쪽에 있는 상품에도 5쪽치 비용이 나가므로 둘씩 끊는다 — 시간은
   // 절반, 헛돈은 최대 한 쪽.
-  const RANK_PARALLEL = 2;
+  const RANK_PARALLEL = cachedOnly ? 1 : 2;
   for (let page = 2; page <= RANK_MAX_PAGES; page += RANK_PARALLEL) {
     const pages = Array.from({ length: Math.min(RANK_PARALLEL, RANK_MAX_PAGES - page + 1) }, (_, i) => page + i);
-    const batch = await Promise.all(pages.map(pg => fetchSearchPage(keyword, pg, decoded)));
+    const batch = await Promise.all(pages.map(pg => fetchSearchPage(keyword, pg, decoded, cachedOnly)));
     let ended = false;
     for (const more of batch) {
       if (typeof more.remaining === "number") remaining = more.remaining;
+      if (more.stop === "need") { needPage = page; ended = true; break; }
       if (more.stop) { stoppedBy = more.stop; ended = true; break; }   // 한도에 걸렸거나 수집에 실패했다
       if (!more.products || more.products.length === 0) { ended = true; break; }   // 결과가 거기서 끝났다
       all.push(...organicList(more.products));
@@ -1566,6 +1593,7 @@ async function checkRankNow(keyword: string, productId: string, decoded: any, de
     }
     if (ended) break;
   }
+  if (needPage) return { rankChecked: false, needPage, remaining, searchedTo: all.length };
   return { rankChecked: true, currentRank: null, remaining, searchedTo: all.length, stoppedBy };
 }
 
@@ -1595,12 +1623,34 @@ async function handleRankWatch(req: VercelRequest, res: VercelResponse, decoded:
     return res.status(200).json({ ok: true, productId, ...now });
   }
 
+  // 확장프로그램이 판매자 브라우저로 읽은 검색 화면 한 쪽을 받아 보관한다. 뒤이은 "지금 확인"·쿠팡 분석이
+  // 이것을 쓴다 — 서버가 따로 수집하지 않아 빠르고, 외부 비용·일일 한도가 들지 않는다.
+  if (action === "page-put") {
+    const keyword = typeof req.query.keyword === "string" ? req.query.keyword.trim() : "";
+    const page = Math.min(RANK_MAX_PAGES, Math.max(1, Math.round(Number(req.query.page) || 1)));
+    const html = typeof req.body?.html === "string" && req.body.html.length >= 20000 && req.body.html.length <= 4_000_000 ? (req.body.html as string) : "";
+    if (!keyword || !html) return res.status(400).json({ error: "keyword와 html이 필요합니다." });
+    const p = parseCoupangSearch(html);
+    // 뒤쪽은 결과가 끝나 비어 있을 수 있다 (정상). 1쪽이 비면 화면을 못 읽은 것이다
+    if (page === 1 && p.products.length < 5) {
+      console.warn("[순위] 브라우저 수집 파싱 실패", { keyword, page, len: html.length, diagnostics: p.diagnostics.slice(0, 300) });
+      return res.status(200).json({ ok: false });
+    }
+    const key = `cp:v5:${keyword.replace(/\s+/g, "")}`;
+    await cacheSet(page === 1 ? key : `${key}:p${page}`, { products: p.products, totalCount: p.totalCount, ...(page === 1 ? { totalCountEstimated: p.totalCountEstimated } : {}) });
+    if (page === 1) { await recordObservations(keyword, p.products); await recordRankObservations(keyword, p.products); }
+    console.info("[순위] 브라우저 수집", { keyword, page, products: p.products.length, len: html.length });
+    return res.status(200).json({ ok: true, page, products: p.products.length });
+  }
+
   // 지금 확인: 기존 추적 항목의 순위를 즉시 갱신
   if (action === "check") {
     const keyword = typeof req.query.keyword === "string" ? req.query.keyword.trim() : "";
     const productId = typeof req.query.product === "string" ? req.query.product.trim() : "";
     if (!keyword || !productId) return res.status(400).json({ error: "keyword와 product가 필요합니다." });
-    const now = await checkRankNow(keyword, productId, decoded);
+    const cachedOnly = req.query.cached === "1";
+    const now = await checkRankNow(keyword, productId, decoded, true, cachedOnly);
+    if (!now.rankChecked && now.needPage) return res.status(200).json({ needPage: now.needPage, searchedTo: now.searchedTo ?? 0 });
     if (!now.rankChecked) return res.status(502).json({ error: now.error || "순위 확인 실패" });
     // 판매자가 묻는 건 순위이기도 하고 "몇 페이지에 있나"이기도 하다.
     // 쿠팡 검색 화면은 한 쪽에 36개다 — 우리가 긁는 60개가 아니라 구매자가 보는 화면이 기준이다.
@@ -2323,6 +2373,16 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
     return res.status(200).json({ keyword, products: [], market: null, error: "검색 결과가 없습니다." });
   }
 
+  // 확장프로그램이 2쪽도 읽어 보관해 두었으면 이어 붙인다 (36개 → 72개쯤). 시장을 더 넓게 본다.
+  let pages = 1;
+  if (req.query.pages === "2") {
+    const p2 = await cacheGet(`${cacheKey}:p2`);
+    if (p2 && p2.ageMs < 24 * 3600 * 1000 && Array.isArray(p2.payload?.products) && p2.payload.products.length > 0) {
+      parsed = { ...parsed, products: mergeSearchPages(parsed.products, p2.payload.products) };
+      pages = 2;
+    }
+  }
+
   // 정산AI가 아는 이 판매자의 실적으로 "내 가게와 닮은 시장"을 가린다
   const sellerProfile = await loadSellerProfile(decoded?.userId);
   const { products, market } = scoreProducts(parsed.products, keywordVolume, parsed.totalCount, keyword, sellerProfile, parsed.totalCountEstimated === true);
@@ -2340,7 +2400,7 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
   const mine = await findMyProducts(decoded?.userId, withVelocity);
 
   return res.status(200).json({
-    keyword, products: withVelocity, market, servedFrom,
+    keyword, products: withVelocity, market, servedFrom, pages,
     ...(mine.length > 0 ? { myProducts: mine } : {}),
     ...(remaining !== null ? { remaining } : {}),
     ...(parseDebug ? { parseDebug } : {}),
@@ -3227,7 +3287,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "OPTIONS") return res.status(200).end();
   const type = typeof req.query.type === "string" ? req.query.type : "";
   // POST는 확장프로그램이 읽어 온 쿠팡 화면을 받는 두 곳(products·reviews)과 태그 추천뿐이다
-  if (req.method !== "GET" && !(req.method === "POST" && (type === "products" || type === "reviews" || type === "tag-suggest" || type === "tag-filter"))) return res.status(405).json({ error: "Method not allowed" });
+  if (req.method !== "GET" && !(req.method === "POST" && (type === "products" || type === "reviews" || type === "tag-suggest" || type === "tag-filter" || (type === "rankwatch" && req.query.action === "page-put")))) return res.status(405).json({ error: "Method not allowed" });
 
   // 크론은 CRON_SECRET으로 자체 인증. 실행 기록은 관리자 [시스템 상태]에 남는다.
   if (type === "cron") return await runCron(supabase, "sourcing-cron", res, () => handleCron(req, res));
@@ -3259,7 +3319,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     reviews: "review",
     rankwatch: "ranktracker",
   };
-  const tab = type === "tag-filter" || (type === "tag-suggest" && req.query.from === "tag") ? "tag" : TAB_OF_TYPE[type];
+  // 태그 만들기는 태그AI와 상품등록AI가 같이 쓴다 — 부른 화면(from)의 켜짐 여부를 따른다
+  const tab = type === "tag-filter" || type === "tag-suggest" ? (req.query.from === "tag" ? "tag" : "listing") : TAB_OF_TYPE[type];
   if (tab) {
     const blocked = await tabDisabledMessage(supabase, tab, decoded?.isAdmin === true);
     if (blocked) return res.status(403).json({ error: blocked });
