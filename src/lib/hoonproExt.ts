@@ -133,7 +133,9 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000): Prom
  * 스토어가 최신이 되면 EXT_VIA_STORE만 true로 바꾼다.
  */
 export const EXT_VIA_STORE = false;
-export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : '/hoonpro-extension.zip';
+/** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
+export const EXT_FILE_VERSION = '1.3.5';
+export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
   ? ['크롬 웹스토어에서 [Chrome에 추가]를 누릅니다.', '같은 크롬에서 쿠팡윙과 광고센터에 로그인합니다.', '이 화면을 새로고침합니다 → 위쪽 표시등이 초록이면 준비된 것입니다.']

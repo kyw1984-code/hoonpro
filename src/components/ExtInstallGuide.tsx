@@ -12,7 +12,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, Download, FolderOpen, RefreshCw, X } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
-import { ADS_URL, EXT_INSTALL_URL, EXT_STORE_URL, EXT_VIA_STORE, SHOP_URL, WING_URL } from '../lib/hoonproExt';
+import { ADS_URL, EXT_FILE_VERSION, EXT_INSTALL_URL, EXT_STORE_URL, EXT_VIA_STORE, SHOP_URL, WING_URL } from '../lib/hoonproExt';
 
 const OPEN_EVENT = 'hoonpro-ext-install-open';
 const EXT_PAGE = 'chrome://extensions';
@@ -90,7 +90,7 @@ export function ExtInstallGuideHost() {
               <a href={EXT_INSTALL_URL} download className="inline-flex items-center gap-2 rounded-control bg-accent px-4 py-2.5 text-[13px] font-bold text-white hover:bg-accent-hover">
                 <Download className="h-4 w-4" />확장프로그램 파일 받기
               </a>
-              <p className={`mt-2 ${hint}`}><b className="text-ink">hoonpro-extension.zip</b> 파일이 다운로드 폴더에 저장됩니다.</p>
+              <p className={`mt-2 ${hint}`}><b className="text-ink">hoonpro-extension.zip</b> 파일이 다운로드 폴더에 저장됩니다. (버전 {EXT_FILE_VERSION})</p>
             </Step>
 
             <Step n={2} title="받은 파일의 압축을 풉니다">
