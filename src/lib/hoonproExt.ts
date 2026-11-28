@@ -29,13 +29,14 @@ export function waitForExtension(ms = 1500): Promise<string | null> {
 export interface ExtProgress { done: number; total: number; found: number; mode?: 'direct' | 'tab' }
 
 /** 확장에게 윙 판매 데이터를 받아 오게 한다 */
-export function runWingStatsViaExtension(items: WingWanted[], onProgress: (p: ExtProgress) => void): Promise<{ rows: WingStatRow[]; missed: number; partial: boolean }> {
+export function runWingStatsViaExtension(items: WingWanted[], onProgress: (p: ExtProgress) => void, onRows?: (rows: WingStatRow[]) => void): Promise<{ rows: WingStatRow[]; missed: number; partial: boolean }> {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return new Promise((resolve, reject) => {
     const onMsg = (ev: MessageEvent) => {
       const d = ev.data;
       if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
       if (d.kind === 'progress') onProgress({ done: d.done, total: d.total, found: d.found, mode: d.mode });
+      else if (d.kind === 'rows') { if (onRows && Array.isArray(d.rows)) onRows(d.rows); }
       else if (d.kind === 'done') { cleanup(); resolve({ rows: d.rows || [], missed: d.missed || 0, partial: Boolean(d.partial) }); }
       else if (d.kind === 'error') { cleanup(); reject(new Error(d.message || '확장 프로그램 오류')); }
     };
@@ -138,3 +139,40 @@ export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
   : ['내려받은 zip 파일의 압축을 풉니다.', '크롬 주소창에 chrome://extensions 를 입력하고, 오른쪽 위 [개발자 모드]를 켭니다.', '[압축해제된 확장 프로그램을 로드합니다]를 눌러 압축을 푼 폴더를 고릅니다.', '같은 크롬에서 쿠팡윙과 광고센터에 로그인합니다.', '이 화면을 새로고침합니다 → 위쪽 표시등이 초록이면 준비된 것입니다.'];
 /** 설치 링크에 붙일 속성 — 파일이면 내려받기, 스토어면 새 탭 */
 export const EXT_INSTALL_LINK = EXT_VIA_STORE ? { target: '_blank', rel: 'noopener noreferrer' } : { download: true };
+
+/** 확장에게 쿠팡 리뷰 응답을 읽어 오게 한다 (1.3.0부터). 못 읽으면 pages가 빈 배열 */
+export function runCoupangReviewsViaExtension(urls: string[], referer: string, ms = 45_000): Promise<{ pages: string[]; reason: string }> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise(resolve => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      if (d.kind === 'done') { cleanup(); resolve({ pages: Array.isArray(d.pages) ? d.pages.filter((t: unknown) => typeof t === 'string') : [], reason: `ok:${d.mode || ''}${d.reason ? ',' + d.reason : ''}` }); }
+      else if (d.kind === 'error') { cleanup(); resolve({ pages: [], reason: String(d.reason || 'error') }); }
+    };
+    const timer = setTimeout(() => { cleanup(); resolve({ pages: [], reason: 'page-timeout' }); }, ms);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'coupang-reviews', requestId, urls, referer }, window.location.origin);
+  });
+}
+
+export interface WingInsightPayload { base64: string; url: string; contentType?: string; requests: unknown[] }
+
+/** 확장에게 윙 판매분석 파일을 받아 오게 한다 (1.3.0부터). 윙 탭이 열리고, 판매자가 [다운로드]를 누르면 끝난다 */
+export function runWingInsightViaExtension(onProgress: (step: string) => void): Promise<WingInsightPayload> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise((resolve, reject) => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      if (d.kind === 'progress') onProgress(String(d.step || ''));
+      else if (d.kind === 'done') { cleanup(); resolve({ base64: String(d.base64 || ''), url: String(d.url || ''), contentType: d.contentType, requests: Array.isArray(d.requests) ? d.requests : [] }); }
+      else if (d.kind === 'error') { cleanup(); reject(Object.assign(new Error(d.message || '확장 프로그램 오류'), { requests: Array.isArray(d.requests) ? d.requests : [] })); }
+    };
+    const timer = setTimeout(() => { cleanup(); reject(new Error('윙에서 4분 안에 파일을 받지 못했습니다. 다시 눌러주세요.')); }, 240_000);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'wing-insight', requestId }, window.location.origin);
+  });
+}

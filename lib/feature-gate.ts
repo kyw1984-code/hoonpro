@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 /** App.tsx의 TABS, api/admin.ts의 TAB_IDS와 같은 목록이어야 한다 */
 export type FeatureTab =
-  | 'home' | 'thumbnail' | 'detail' | 'listing' | 'sourcing' | 'ranktracker'
+  | 'home' | 'thumbnail' | 'detail' | 'listing' | 'tag' | 'sourcing' | 'ranktracker'
   | 'review' | 'analyzer' | 'coupang' | 'qa' | 'works';
 
 const TAB_LABEL: Record<FeatureTab, string> = {
@@ -24,6 +24,7 @@ const TAB_LABEL: Record<FeatureTab, string> = {
   thumbnail: '썸네일 제작',
   detail: '상세페이지 제작',
   listing: '상품등록AI',
+  tag: '태그AI',
   sourcing: '훈프로 소싱AI',
   ranktracker: '순위 추적',
   review: '리뷰 분석',

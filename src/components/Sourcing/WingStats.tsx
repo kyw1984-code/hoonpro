@@ -79,15 +79,32 @@ export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }
     if (items.length === 0) return;
     setExtMsg(null); setExtBusy('윙에 연결하는 중...');
     try {
-      const r = await runWingStatsViaExtension(items, pr => setExtBusy(`윙에서 읽는 중 ${pr.done + 1} / ${pr.total} (찾음 ${pr.found})${pr.mode === 'tab' ? ' · 윙 탭 사용' : ''}`));
+      const saveRows = async (rows: unknown[]) => {
+        const res = await fetch('/api/coupang?action=wing-stats-save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+          body: JSON.stringify({ rows }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d?.error || '저장에 실패했습니다.');
+        return Number(d.saved ?? rows.length);
+      };
+      // 확장프로그램(1.3.0+)은 열 개쯤 찾을 때마다 먼저 넘겨준다 — 받는 대로 저장해 표를 채운다.
+      // 중간 저장이 실패해도 끝에 한 번 더 저장하므로 잃지 않는다.
+      const early = new Set<string>();
+      let chain: Promise<unknown> = Promise.resolve();
+      const onRows = (rows: { productId: string }[]) => {
+        chain = chain.then(async () => {
+          await saveRows(rows);
+          rows.forEach(x => early.add(x.productId));
+          onSaved();
+        }).catch(() => { /* 끝에 다시 저장한다 */ });
+      };
+      const r = await runWingStatsViaExtension(items, pr => setExtBusy(`윙에서 읽는 중 ${pr.done + 1} / ${pr.total} (찾음 ${pr.found})${pr.mode === 'tab' ? ' · 윙 탭 사용' : ''}`), onRows);
       setExtBusy('저장하는 중...');
-      const res = await fetch('/api/coupang?action=wing-stats-save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-        body: JSON.stringify({ rows: r.rows }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d?.error || '저장에 실패했습니다.');
+      await chain;
+      const rest = r.rows.filter(x => !early.has(x.productId));
+      const d = { saved: early.size + (rest.length > 0 ? await saveRows(rest) : 0) };
       onSaved();
       setExtMsg({ ok: true, text: `${d.saved ?? r.rows.length}개 상품의 판매 데이터를 가져왔습니다${r.missed ? ` (윙에서 못 찾음 ${r.missed}개)` : ''}${r.partial ? ' · 윙이 중간에 멈춰 일부만' : ''}.` });
     } catch (e: any) {

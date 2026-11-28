@@ -585,9 +585,9 @@ export const coupangApi = {
   /** 관리자 진단 — 상품 등록 엔드포인트 변형별 응답 상태 */
   listingProbe: () => request<{ vendorId: string; results: Array<{ label: string; method: string; path: string; query: string; ok: boolean; status: number; error: string; relayError: boolean }> }>('listing-probe'),
   /** 검색어(태그) 자동 채우기 — 쿠팡 자동완성 + 네이버 연관 키워드 (api/sourcing) */
-  listingTagSuggest: async (body: { seeds: string[]; exclude?: string[]; limit?: number }) => {
+  listingTagSuggest: async (body: { seeds: string[]; exclude?: string[]; limit?: number }, from: 'listing' | 'tag' = 'listing') => {
     const token = getToken();
-    const res = await fetch('/api/sourcing?type=tag-suggest', {
+    const res = await fetch(`/api/sourcing?type=tag-suggest&from=${from}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),

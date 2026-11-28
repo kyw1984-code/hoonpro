@@ -2,7 +2,7 @@
 // 1) 윙 쿠키가 있으면 여기서 바로 윙 검색을 부른다 (탭을 열 필요 없음).
 // 2) 윙이 이 방식의 요청을 받아 주지 않으면(로그인 화면으로 돌리거나 거절),
 //    열려 있는 윙 탭(없으면 뒤에서 하나 열어)에 같은 코드를 넣어 돌린다.
-importScripts('wingSearch.js', 'adCollect.js');
+importScripts('wingSearch.js', 'adCollect.js', 'wingInsight.js');
 
 const WING = 'https://wing.coupang.com';
 
@@ -47,7 +47,8 @@ chrome.runtime.onConnect.addListener(port => {
     if (items.length === 0) return send({ kind: 'error', message: '조회할 상품이 없습니다.' });
     if (!(await hasWingSession())) return send({ kind: 'error', message: '쿠팡 윙에 로그인돼 있지 않습니다. 같은 브라우저에서 wing.coupang.com에 로그인한 뒤 다시 눌러주세요.' });
 
-    self.__hoonproProgress = (i, total, found) => send({ kind: 'progress', done: i, total, found });
+    // 찾은 줄은 열 개쯤 모일 때마다 먼저 넘긴다 — 화면이 다 끝나기를 기다리지 않고 채운다
+    self.__hoonproProgress = (i, total, found, fresh) => { send({ kind: 'progress', done: i, total, found }); if (fresh && fresh.length) send({ kind: 'rows', rows: fresh }); };
     send({ kind: 'progress', done: 0, total: items.length, found: 0, mode: 'direct' });
     let result = await hoonproWingSearchAll(items, WING, await wingCookie('XSRF-TOKEN'), '__hoonproProgress');
 
@@ -202,6 +203,117 @@ chrome.runtime.onConnect.addListener(port => {
       send({ kind: 'done', html, mode, reason: why.join(',') });
     } catch (e) {
       send({ kind: 'error', message: '쿠팡 검색 중 오류', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
+    }
+  });
+});
+
+// ── 쿠팡 리뷰 (리뷰 분석) ──
+// 쇼크트리 서버가 알려준 리뷰 주소들을 판매자 크롬으로 읽어 응답 원문(JSON 문자열)을 그대로 넘긴다.
+// 바로 읽기가 안 되면 그 상품 페이지를 뒤에서 잠깐 열어 그 안에서 읽는다 (쿠팡은 상품 페이지에서 온 요청만 받는 때가 있다).
+const isReviewUrl = u => typeof u === 'string' && u.startsWith(SHOP + '/next-api/review?');
+const looksLikeReviews = t => typeof t === 'string' && t.length > 100 && /^\s*[\[{]/.test(t);
+
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'coupang-reviews') return;
+  port.onMessage.addListener(async msg => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const urls = (Array.isArray(msg.urls) ? msg.urls : []).filter(isReviewUrl).slice(0, 6);
+    const referer = typeof msg.referer === 'string' && msg.referer.startsWith(SHOP + '/vp/products/') ? msg.referer : '';
+    if (urls.length === 0) return send({ kind: 'error', reason: 'nourls' });
+    const why = [];
+    const getDirect = async u => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const res = await fetch(u, { credentials: 'include', cache: 'no-store', headers: { accept: 'application/json, text/plain, */*' }, signal: ctrl.signal });
+        if (!res.ok) { why.push('direct:' + res.status); return null; }
+        const t = await res.text();
+        if (!looksLikeReviews(t)) { why.push('direct:len=' + t.length); return null; }
+        return t;
+      } catch (e) { why.push('direct:' + (e && e.name === 'AbortError' ? 'timeout' : 'fail')); return null; }
+      finally { clearTimeout(timer); }
+    };
+    try {
+      // 첫 쪽이 되면 나머지도 같은 길로 한꺼번에
+      const first = await getDirect(urls[0]);
+      let pages = [], mode = 'direct';
+      if (first) {
+        const rest = await Promise.all(urls.slice(1).map(getDirect));
+        pages = [first].concat(rest.filter(Boolean));
+      } else if (referer) {
+        mode = 'tab';
+        const tab = await chrome.tabs.create({ url: referer, active: false });
+        try {
+          await new Promise(resolve => {
+            const done = (id, info) => { if (id === tab.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
+            chrome.tabs.onUpdated.addListener(done);
+            setTimeout(resolve, 15000);
+          });
+          const [res] = await chrome.scripting.executeScript({
+            target: { tabId: tab.id }, world: 'MAIN', args: [urls],
+            func: async list => {
+              const out = [];
+              for (const u of list) {
+                try {
+                  const r = await fetch(u, { credentials: 'include', headers: { accept: 'application/json, text/plain, */*' } });
+                  out.push(r.ok ? await r.text() : 'status:' + r.status);
+                } catch (e) { out.push('fail'); }
+              }
+              return out;
+            },
+          });
+          const got = (res && res.result) || [];
+          pages = got.filter(looksLikeReviews);
+          if (pages.length === 0) why.push('tab:' + got.map(t => String(t).slice(0, 12)).join('/').slice(0, 60));
+        } finally {
+          try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ }
+        }
+      }
+      if (pages.length === 0) return send({ kind: 'error', reason: why.join(',') || 'empty' });
+      send({ kind: 'done', pages, mode, reason: why.join(',') });
+    } catch (e) {
+      send({ kind: 'error', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
+    }
+  });
+});
+
+// ── 윙 판매분석 파일 (정산의 로켓그로스 취소 반영) ──
+// 윙 비즈니스 인사이트를 열고 가로채기 코드를 넣는다. 판매자가 날짜를 고르고 [다운로드]를
+// 누르면 그 파일을 받아 쇼크트리로 넘긴다. 화면이 새로 열리면 코드를 다시 넣는다.
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'wing-insight') return;
+  let alive = true;
+  port.onDisconnect.addListener(() => { alive = false; });
+  port.onMessage.addListener(async () => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const back = port.sender && port.sender.tab ? port.sender.tab.id : null;
+    try {
+      const tabs = await chrome.tabs.query({ url: WING + '/*' });
+      let tab = tabs.find(t => t.url && t.url.indexOf('/business-insight') >= 0);
+      if (tab) await chrome.tabs.update(tab.id, { active: true });
+      else tab = await chrome.tabs.create({ url: WING + '/tenants/business-insight/sales-analysis', active: true });
+      send({ kind: 'progress', step: '윙 화면에서 날짜를 고르고 [다운로드]를 눌러주세요 (3분 안에)' });
+      const until = Date.now() + 180000;
+      let last = null;
+      while (alive && Date.now() < until) {
+        await new Promise(r => setTimeout(r, 1500));
+        let t;
+        try { t = await chrome.tabs.get(tab.id); } catch { return send({ kind: 'error', message: '윙 탭이 닫혔습니다. 다시 눌러주세요.' }); }
+        if (!t.url || !t.url.startsWith(WING)) { send({ kind: 'progress', step: '윙에 로그인해 주세요. 로그인하면 이어서 진행합니다.' }); continue; }
+        if (t.status !== 'complete') continue;
+        try {
+          await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: hoonproWingInsightHook });
+          const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: () => window.__hpInsight || null });
+          last = res && res.result;
+        } catch { continue; }
+        if (last && last.file) {
+          if (back != null) { try { await chrome.tabs.update(back, { active: true }); } catch { /* 탭이 없으면 그대로 둔다 */ } }
+          return send({ kind: 'done', base64: last.file, url: last.url, contentType: last.ctype, requests: last.requests || [] });
+        }
+      }
+      if (alive) send({ kind: 'error', message: '3분 안에 파일을 받지 못했습니다. 윙 판매분석에서 [다운로드]를 눌렀는지 확인하고 다시 눌러주세요.', requests: (last && last.requests) || [] });
+    } catch (e) {
+      send({ kind: 'error', message: '윙 판매분석 작업 중 오류: ' + (e && e.message ? e.message : String(e)) });
     }
   });
 });

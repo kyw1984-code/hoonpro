@@ -2434,7 +2434,13 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
   const productId = ref.productId;
   const productName = typeof req.query.name === "string" ? req.query.name.trim().slice(0, 200) : "상품";
   if (!productId) return res.status(400).json({ error: "상품 URL 또는 상품번호가 필요합니다." });
-  if (!BRIGHTDATA_API_TOKEN) return res.status(500).json({ error: "Bright Data API 토큰이 설정되지 않았습니다." });
+  // 확장프로그램이 판매자 브라우저에서 읽어 온 리뷰 응답(쪽마다 JSON 문자열). 있으면 이것부터 쓴다.
+  const browserPages: string[] = req.method === "POST" && Array.isArray(req.body?.pages)
+    ? (req.body.pages as unknown[]).filter((t): t is string => typeof t === "string" && t.length > 0 && t.length <= 800_000).slice(0, 6)
+    : [];
+  const browserProbe = req.query.browser === "1";
+  if (typeof req.query.ext === "string" && req.query.ext) console.warn("[리뷰] 확장프로그램 수집 실패 → 서버 수집", { productId, ext: req.query.ext.slice(0, 160) });
+  if (!BRIGHTDATA_API_TOKEN && browserPages.length === 0 && !browserProbe) return res.status(500).json({ error: "Bright Data API 토큰이 설정되지 않았습니다." });
 
   // v2 — 한 쪽(10건)만 받다가 세 쪽(30건)으로 늘렸다. 옛 항목은 9건짜리라
   // 그대로 쓰면 늘린 보람이 없다. 키를 바꿔 새로 받게 한다.
@@ -2458,6 +2464,16 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
   const diagParts: string[] = [];
   const failLog: { label: string; status?: number; snippet?: string }[] = [];
   let remaining: number | null = null;
+
+  // 새로 받아야 하면 화면이 확장프로그램으로 읽어서 다시 보낸다. 부를 주소만 알려준다 (한도는 쓰지 않는다).
+  // 인기순 세 쪽 + 최신순 한 쪽 — 인기순이 비어 오는 상품에 대비한다.
+  if (browserProbe && !rawFresh) {
+    const urls = [
+      ...Array.from({ length: REVIEW_MAX_PAGES }, (_, i) => reviewApiUrl(productId, i + 1, REVIEW_PAGE_SIZE, { sortBy: "ORDER_SCORE_ASC" })),
+      reviewApiUrl(productId, 1, REVIEW_PAGE_SIZE, { sortBy: "DATE_DESC", itemId: ref.itemId, vendorItemId: ref.vendorItemId }),
+    ];
+    return res.status(200).json({ productId, needPages: true, urls, referer: productPageUrl(ref) });
+  }
 
   if (rawFresh) {
     for (const rv of raw!.payload.reviews as { rating: number; text: string }[]) reviews.push(rv);
@@ -2485,6 +2501,23 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
     }
   }
 
+  if (browserPages.length > 0) {
+    let parsedPages = 0;
+    for (const text of browserPages) {
+      const got = parseReviewJson(text);
+      if (got.length > 0) parsedPages++;
+      for (const rv of got) {
+        if (seenText.has(rv.text)) continue;
+        seenText.add(rv.text);
+        reviews.push(rv);
+      }
+    }
+    diagParts.push(`브라우저 수집: ${browserPages.length}쪽 중 ${parsedPages}쪽, 리뷰 ${reviews.length}개`);
+    // 받긴 했는데 한 건도 못 읽었으면 생김새만 남긴다 (리뷰 본문은 남기지 않는다)
+    if (reviews.length === 0) console.warn("[리뷰] 브라우저 수집 파싱 0건 → 서버 수집", { productId, shape: describeJson(browserPages[0]).slice(0, 400) });
+  }
+  if (reviews.length === 0) {
+    if (!BRIGHTDATA_API_TOKEN) { await refundQuota(decoded?.userId, "reviews"); return res.status(502).json({ error: "리뷰를 읽지 못했습니다. 잠시 후 다시 시도해주세요." }); }
   // 쿠팡의 새 리뷰 창구를 쪽 단위로 부른다.
   //
   // 예전 주소(/vp/product/reviews)는 HTML 조각을 돌려줬는데 지금은
@@ -2564,6 +2597,7 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
     rest.forEach((r, i) => takePage(used!.label, i + 2, r));
   }
   if (used && used.label !== "인기순") console.log("[리뷰] 대체 방식으로 수집", { productId, variant: used.label, reviews: reviews.length });
+  } // 브라우저 수집으로 못 채웠을 때의 서버 수집
   if (reviews.length > 0) await cacheSet(rawKey, { reviews, diag: diagParts.join(" | ") });
   } // rawFresh else
 
@@ -3093,8 +3127,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   if (req.method === "OPTIONS") return res.status(200).end();
   const type = typeof req.query.type === "string" ? req.query.type : "";
-  // POST는 확장프로그램이 읽어 온 쿠팡 검색 화면을 받는 products 하나뿐이다
-  if (req.method !== "GET" && !(req.method === "POST" && type === "products")) return res.status(405).json({ error: "Method not allowed" });
+  // POST는 확장프로그램이 읽어 온 쿠팡 화면을 받는 두 곳(products·reviews)과 태그 추천뿐이다
+  if (req.method !== "GET" && !(req.method === "POST" && (type === "products" || type === "reviews" || type === "tag-suggest"))) return res.status(405).json({ error: "Method not allowed" });
 
   // 크론은 CRON_SECRET으로 자체 인증. 실행 기록은 관리자 [시스템 상태]에 남는다.
   if (type === "cron") return await runCron(supabase, "sourcing-cron", res, () => handleCron(req, res));
@@ -3120,13 +3154,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // 이 엔드포인트 하나가 화면 셋을 담당한다. 관리자가 끈 화면은 서버에서도
   // 막는다 — 감추기만 하면 열려 있던 브라우저 탭이 계속 호출한다.
-  const TAB_OF_TYPE: Record<string, "sourcing" | "ranktracker" | "review" | "listing"> = {
+  const TAB_OF_TYPE: Record<string, "sourcing" | "ranktracker" | "review" | "listing" | "tag"> = {
     keywords: "sourcing", trend: "sourcing", briefing: "sourcing", "tag-suggest": "listing",
     products: "sourcing", favorites: "sourcing", "saved-compare": "sourcing",
     reviews: "review",
     rankwatch: "ranktracker",
   };
-  const tab = TAB_OF_TYPE[type];
+  const tab = type === "tag-suggest" && req.query.from === "tag" ? "tag" : TAB_OF_TYPE[type];
   if (tab) {
     const blocked = await tabDisabledMessage(supabase, tab, decoded?.isAdmin === true);
     if (blocked) return res.status(403).json({ error: blocked });

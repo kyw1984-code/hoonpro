@@ -115,7 +115,15 @@ async function hoonproWingSearchAll(items, base, xsrf, progressKey) {
       });
     } else miss++;
   };
-  var tick = function () { done++; if (progressKey && typeof self !== 'undefined' && self[progressKey]) self[progressKey](Math.min(done, items.length - 1), items.length, out.length); };
+  // 진행 상황을 알린다. 새로 찾은 줄이 열 개 모이면(또는 끝에) 그 줄들도 함께 넘겨 화면이 먼저 채우게 한다
+  var handed = 0;
+  var tick = function () {
+    done++;
+    if (!progressKey || typeof self === 'undefined' || !self[progressKey]) return;
+    var fresh = null;
+    if (out.length - handed >= 10) { fresh = out.slice(handed); handed = out.length; }
+    self[progressKey](Math.min(done, items.length - 1), items.length, out.length, fresh);
+  };
 
   // 첫 상품은 혼자 불러 어느 검색 주소가 통하는지 정한다. 나머지는 셋씩 나란히 부른다 —
   // 하나씩 1~2초 쉬며 부르면 40개에 1분이 넘는다. 요청 사이에는 짧게 쉬고, 윙이
