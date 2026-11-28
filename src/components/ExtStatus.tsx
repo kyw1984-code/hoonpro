@@ -8,12 +8,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { ExtInstallButton } from './ExtInstallGuide';
-import { ADS_URL, WING_URL, getExtLoginStatus, waitForExtension } from '../lib/hoonproExt';
+import { ADS_URL, SHOP_URL, WING_URL, getExtLoginStatus, waitForExtension } from '../lib/hoonproExt';
 
-type State = { ext: string | null; wing: boolean | null; ads: boolean | null };
+type State = { ext: string | null; wing: boolean | null; ads: boolean | null; shop: boolean | null };
 
 export function ExtStatus() {
-  const [st, setSt] = useState<State>({ ext: null, wing: null, ads: null });
+  const [st, setSt] = useState<State>({ ext: null, wing: null, ads: null, shop: null });
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -22,7 +22,7 @@ export function ExtStatus() {
     setBusy(true);
     const ext = await waitForExtension(1200);
     const login = ext ? await getExtLoginStatus() : null;
-    setSt({ ext, wing: login ? login.wing : null, ads: login ? login.ads : null });
+    setSt({ ext, wing: login ? login.wing : null, ads: login ? login.ads : null, shop: login ? login.shop : null });
     setBusy(false);
   }, []);
 
@@ -48,6 +48,8 @@ export function ExtStatus() {
   const items = [
     { key: 'ext', label: '확장프로그램', on: !!st.ext, href: '', action: '설치 방법',
       off: '쇼크트리AI 확장프로그램을 설치하세요. [설치 방법]을 누르면 그림으로 안내합니다.' },
+    { key: 'shop', label: '쿠팡', on: st.shop === true, href: SHOP_URL, action: '쿠팡 열기',
+      off: st.ext && st.shop === null ? '확장프로그램이 새 버전으로 바뀌면 표시됩니다.' : '같은 크롬에서 쿠팡(coupang.com)을 탭 하나로 열어 두세요. 쿠팡 분석과 리뷰 분석이 이 탭으로 빠르게 가져옵니다. 닫혀 있어도 분석은 됩니다 (조금 느립니다).' },
     { key: 'wing', label: '쿠팡윙', on: st.wing === true, href: WING_URL, action: '윙 열기',
       off: oldExt ? '확장프로그램이 새 버전으로 바뀌면 표시됩니다. 지금도 윙에 로그인돼 있으면 가져오기는 됩니다.' : '같은 크롬에서 쿠팡윙을 열고 로그인해 두세요. 윙 탭을 닫으면 회색으로 바뀝니다. 경쟁 상품 판매 데이터를 가져올 때 필요합니다.' },
     { key: 'ads', label: '광고센터', on: st.ads === true, href: ADS_URL, action: '광고센터 열기',
@@ -70,13 +72,13 @@ export function ExtStatus() {
       {open && (
         <div className="fixed inset-x-3 top-[60px] z-30 md:absolute md:inset-x-auto md:left-0 md:top-full md:mt-2 md:w-[340px] rounded-panel border border-line bg-paper p-4 shadow-overlay">
           <div className="mb-1 flex items-center justify-between">
-            <p className="text-[13px] font-semibold text-ink">데이터 가져오기 준비 <span className="font-normal text-ink-3">{ready} / 3</span></p>
+            <p className="text-[13px] font-semibold text-ink">데이터 가져오기 준비 <span className="font-normal text-ink-3">{ready} / {items.length}</span></p>
             <button type="button" onClick={() => void check()} disabled={busy} className="inline-flex items-center gap-1 text-[11.5px] font-medium text-ink-2 hover:text-ink disabled:opacity-50">
               <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} />다시 확인
             </button>
           </div>
           <p className="mb-3 text-[11.5px] leading-relaxed text-ink-3">
-            확장프로그램을 설치한 뒤, <b className="text-ink-2">같은 크롬</b>에서 쿠팡윙과 광고센터를 열어 로그인해 두세요. 세 개가 모두 초록이면 버튼 하나로 가져옵니다.
+            확장프로그램을 설치한 뒤, <b className="text-ink-2">같은 크롬</b>에서 쿠팡 · 쿠팡윙 · 광고센터를 열어 두세요 (윙과 광고센터는 로그인). 모두 초록이면 버튼 하나로 가져옵니다.
           </p>
           <ol className="space-y-2.5">
             {items.map((i, n) => (

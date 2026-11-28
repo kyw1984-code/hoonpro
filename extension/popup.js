@@ -7,4 +7,5 @@ chrome.runtime.sendMessage({ type: 'status' }, r => {
   };
   set('wing', !!(r && r.wing), 'wing.coupang.com');
   set('ads', !!(r && r.ads), 'advertising.coupang.com');
+  set('shop', !!(r && r.shop), 'www.coupang.com');
 });

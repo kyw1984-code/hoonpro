@@ -19,7 +19,7 @@
       try {
         chrome.runtime.sendMessage({ type: 'status' }, function (r) {
           var err = chrome.runtime.lastError;
-          window.postMessage({ hoonproExtReply: true, requestId: d.requestId, kind: 'status', wing: !err && !!(r && r.wing), ads: !err && !!(r && r.ads) }, location.origin);
+          window.postMessage({ hoonproExtReply: true, requestId: d.requestId, kind: 'status', wing: !err && !!(r && r.wing), ads: !err && !!(r && r.ads), shop: !err && !!(r && r.shop) }, location.origin);
         });
       } catch (e) { /* 확장이 갱신되는 중 — 답하지 않으면 화면이 '모름'으로 둔다 */ }
       return;

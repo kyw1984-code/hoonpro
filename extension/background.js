@@ -5,6 +5,7 @@
 importScripts('wingSearch.js', 'adCollect.js', 'wingInsight.js');
 
 const WING = 'https://wing.coupang.com';
+const SHOP = 'https://www.coupang.com';
 
 async function wingCookie(name) {
   try { const c = await chrome.cookies.get({ url: WING, name }); return c ? c.value : ''; } catch { return ''; }
@@ -118,8 +119,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'status') return;
   (async () => {
     if (!statusCache.value || Date.now() - statusCache.at > 2000) {
-      const [wing, ads] = await Promise.all([openAndLoggedIn(WING), openAndLoggedIn(ADS)]);
-      statusCache = { at: Date.now(), value: { wing, ads } };
+      const [wing, ads, shop] = await Promise.all([openAndLoggedIn(WING), openAndLoggedIn(ADS), openAndLoggedIn(SHOP)]);
+      statusCache = { at: Date.now(), value: { wing, ads, shop } };
     }
     sendResponse(statusCache.value);
   })();
@@ -129,64 +130,47 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // ── 쿠팡 검색 결과 (소싱AI '쿠팡 분석') ──
 // 서버가 대신 읽으면 쿠팡이 자주 막고 느리다. 판매자 본인의 크롬으로 검색 화면을 읽어
 // 그대로 넘긴다. 바로 읽기가 안 되면 뒤에서 탭을 잠깐 열어 읽고 닫는다.
-const SHOP = 'https://www.coupang.com';
 const looksLikeSearch = html => typeof html === 'string' && html.length >= 20000 && /\/vp\/products\/\d+/.test(html);
 
-// 쿠팡 화면을 잠깐 여는 자리. 뒤에 숨은 탭으로 열면 크롬이 그 탭의 동작을 늦춰서, 쿠팡이
-// 처음에 내보내는 확인 화면(몇 초 뒤 스스로 넘어간다)이 제때 넘어가지 못한다 — 실제로
-// 3.6KB짜리 확인 화면만 읽혔다. 그래서 작은 별도 창으로 연다 (앞으로 나서지는 않는다).
-async function openAside(url, front) {
-  try {
-    // front: 화면에 실제로 보이게 연다. 가려진 창은 크롬이 숨은 것으로 쳐서, 쿠팡이 상품 목록을 그리지 않는다
-    const win = await chrome.windows.create({ url, type: 'popup', focused: Boolean(front), width: 560, height: 760 });
-    const tab = win.tabs && win.tabs[0];
-    if (tab) return { tabId: tab.id, close: async () => { try { await chrome.windows.remove(win.id); } catch { /* 이미 닫혔다 */ } } };
-  } catch { /* 창을 못 열면 탭으로 */ }
-  const tab = await chrome.tabs.create({ url, active: false });
-  return { tabId: tab.id, close: async () => { try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ } } };
-}
 const waitLoaded = (tabId, ms) => new Promise(resolve => {
   const done = (id, info) => { if (id === tabId && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
   chrome.tabs.onUpdated.addListener(done);
   setTimeout(() => { chrome.tabs.onUpdated.removeListener(done); resolve(); }, ms);
 });
 
-async function searchInTab(url, why, backWindowId) {
-  const aside = await openAside(url, true);
-  try {
-    await waitLoaded(aside.tabId, 12000);
-    // 확인 화면이 넘어가고 상품 목록이 그려질 때까지 여러 번 다시 읽는다 (최대 약 20초)
-    let last = 'empty';
-    for (let i = 0; i < 16; i++) {
-      try {
-        const [res] = await chrome.scripting.executeScript({ target: { tabId: aside.tabId }, func: () => {
-          // 아래로 조금 굴려 늦게 그려지는 목록을 깨운다
-          try { window.scrollTo(0, 600); } catch (e) { /* 무시 */ }
-          return {
-            html: document.documentElement.outerHTML, title: document.title,
-            // 못 읽었을 때 무슨 화면인지 가리기 위한 짧은 단서 (공개 화면의 첫 글 80자와 개수뿐)
-            text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim().slice(0, 80),
-            links: document.querySelectorAll('a[href*="/products/"]').length, frames: document.querySelectorAll('iframe').length,
-          };
-        } });
-        const r = res && res.result;
-        if (r && looksLikeSearch(r.html)) return r.html;
-        // 쿠팡이 막은 화면이면 더 두드리지 않는다 — 다시 읽을수록 차단이 길어진다
-        if (r && /사용권한이 없습니다|Access Denied/i.test(r.text + ' ' + r.title)) { why.push('blocked'); return null; }
-        // 화면 제목만 남긴다 — 확인 화면인지 거절 화면인지 가리려고 (내용은 남기지 않는다)
-        last = 'len=' + (r && typeof r.html === 'string' ? r.html.length : 'none') + ' title=' + String((r && r.title) || '').slice(0, 20) + ' a=' + (r ? r.links : '') + ' f=' + (r ? r.frames : '') + ' text=' + String((r && r.text) || '');
-      } catch (e) { last = 'script:' + String((e && e.message) || e).slice(0, 60); }
-      await new Promise(r => setTimeout(r, 1200));
-    }
-    try { const t = await chrome.tabs.get(aside.tabId); last += ' at=' + new URL(t.url).pathname.slice(0, 30); } catch { /* 무시 */ }
-    why.push('tab:' + last);
-    return null;
-  } finally {
-    await aside.close();
-    // 쇼크트리 창을 다시 앞으로
-    if (backWindowId != null) { try { await chrome.windows.update(backWindowId, { focused: true }); } catch { /* 창이 없으면 둔다 */ } }
-  }
+// 쿠팡 탭 하나를 찾는다. 없으면 뒤에서 쿠팡 첫 화면을 하나 열어 두고 그대로 둔다 (다음에도 쓴다).
+// 창을 띄웠다 닫는 대신, 열려 있는 쿠팡 화면 안에서 조용히 읽기 위해서다 — 사용자의 화면은 바뀌지 않는다.
+async function shopTab(why) {
+  const tabs = await chrome.tabs.query({ url: SHOP + '/*' });
+  let tab = tabs.find(t => t.status === 'complete') || tabs[0];
+  if (tab) return tab.id;
+  why.push('opened');
+  tab = await chrome.tabs.create({ url: SHOP + '/', active: false });
+  await waitLoaded(tab.id, 15000);
+  await new Promise(r => setTimeout(r, 1500));
+  return tab.id;
 }
+// 쿠팡 탭 안에서 같은 사이트 주소들을 읽는다. 그 화면이 보내는 요청이라 쿠키·출처가 사람이 쓸 때와 같다.
+async function fetchInShop(tabId, urls, referrer) {
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId }, world: 'MAIN', args: [urls, referrer || ''],
+    func: async (list, ref) => {
+      const out = [];
+      for (const u of list) {
+        try {
+          const opt = { credentials: 'include', headers: { accept: 'text/html,application/json,text/plain,*/*' } };
+          if (ref) opt.referrer = ref;
+          const r = await fetch(u, opt);
+          const t = await r.text();
+          out.push({ status: r.status, text: t });
+        } catch (e) { out.push({ status: 0, text: '' }); }
+      }
+      return out;
+    },
+  });
+  return (res && res.result) || [];
+}
+const isBlockPage = r => r.status === 403 || /사용권한이 없습니다|Access Denied/i.test(String(r.text || '').slice(0, 20000));
 
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'coupang-search') return;
@@ -195,16 +179,16 @@ chrome.runtime.onConnect.addListener(port => {
     const keyword = String(msg.keyword || '').trim().slice(0, 100);
     if (!keyword) return send({ kind: 'error', message: '검색어가 없습니다.', reason: 'nokeyword' });
     const url = SHOP + '/np/search?q=' + encodeURIComponent(keyword) + '&channel=user&sorter=scoreDesc&listSize=60';
-    // 왜 못 읽었는지 짧게 남긴다 (주소·상태만, 화면 내용은 남기지 않는다) — 고칠 수 있게
+    // 왜 못 읽었는지 짧게 남긴다 (상태·길이만, 화면 내용은 남기지 않는다) — 고칠 수 있게
     const why = [];
     try {
-      let html = null;
-      // 화면 없이 바로 부르는 요청은 쿠팡이 늘 거절(403)했고, 거절이 쌓이면 그 인터넷 주소가
-      // 통째로 막힌다 (실제로 겪었다). 사람이 여는 것과 같은 방식, 창으로만 읽는다.
-      const mode = 'tab';
-      html = await searchInTab(url, why, port.sender && port.sender.tab ? port.sender.tab.windowId : null);
-      if (!html) return send({ kind: 'error', message: '쿠팡 검색 화면을 읽지 못했습니다.', reason: why.join(',') });
-      send({ kind: 'done', html, mode, reason: why.join(',') });
+      const tabId = await shopTab(why);
+      const [r] = await fetchInShop(tabId, [url]);
+      if (!r) return send({ kind: 'error', reason: why.concat('noresult').join(',') });
+      // 쿠팡이 막았으면 더 두드리지 않는다 — 다시 부를수록 차단이 길어진다
+      if (isBlockPage(r)) return send({ kind: 'error', reason: why.concat('blocked:' + r.status).join(',') });
+      if (!looksLikeSearch(r.text)) return send({ kind: 'error', reason: why.concat('intab:' + r.status + ' len=' + String(r.text || '').length).join(',') });
+      send({ kind: 'done', html: r.text, mode: 'intab', reason: why.join(',') });
     } catch (e) {
       send({ kind: 'error', message: '쿠팡 검색 중 오류', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
     }
@@ -225,47 +209,14 @@ chrome.runtime.onConnect.addListener(port => {
     const referer = typeof msg.referer === 'string' && msg.referer.startsWith(SHOP + '/vp/products/') ? msg.referer : '';
     if (urls.length === 0) return send({ kind: 'error', reason: 'nourls' });
     const why = [];
-    const getDirect = async u => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-      try {
-        const res = await fetch(u, { credentials: 'include', cache: 'no-store', headers: { accept: 'application/json, text/plain, */*' }, signal: ctrl.signal });
-        if (!res.ok) { why.push('direct:' + res.status); return null; }
-        const t = await res.text();
-        if (!looksLikeReviews(t)) { why.push('direct:len=' + t.length); return null; }
-        return t;
-      } catch (e) { why.push('direct:' + (e && e.name === 'AbortError' ? 'timeout' : 'fail')); return null; }
-      finally { clearTimeout(timer); }
-    };
     try {
-      // 화면 없이 바로 부르면 쿠팡이 거절하고 차단이 쌓인다 — 상품 화면을 열어 그 안에서 읽는다
-      let pages = [], mode = 'tab';
-      if (referer) {
-        const aside = await openAside(referer, true);
-        const tab = { id: aside.tabId };
-        try {
-          await waitLoaded(tab.id, 12000);
-          await new Promise(r => setTimeout(r, 2500)); // 확인 화면이 넘어갈 시간
-          const [res] = await chrome.scripting.executeScript({
-            target: { tabId: tab.id }, world: 'MAIN', args: [urls],
-            func: async list => {
-              const out = [];
-              for (const u of list) {
-                try {
-                  const r = await fetch(u, { credentials: 'include', headers: { accept: 'application/json, text/plain, */*' } });
-                  out.push(r.ok ? await r.text() : 'status:' + r.status);
-                } catch (e) { out.push('fail'); }
-              }
-              return out;
-            },
-          });
-          const got = (res && res.result) || [];
-          pages = got.filter(looksLikeReviews);
-          if (pages.length === 0) why.push('tab:' + got.map(t => String(t).slice(0, 12)).join('/').slice(0, 60));
-        } finally {
-          await aside.close();
-        }
-      }
+      // 열려 있는 쿠팡 탭 안에서 읽는다. 리뷰 주소는 상품 화면에서 온 요청만 받는 때가 있어 출처를 상품 주소로 밝힌다
+      const mode = 'intab';
+      const tabId = await shopTab(why);
+      const got = await fetchInShop(tabId, urls, referer);
+      if (got.some(isBlockPage)) return send({ kind: 'error', reason: why.concat('blocked').join(',') });
+      const pages = got.map(r => r.text).filter(looksLikeReviews);
+      if (pages.length === 0) why.push('intab:' + got.map(r => r.status + '/' + String(r.text || '').length).join(' ').slice(0, 60));
       if (pages.length === 0) return send({ kind: 'error', reason: why.join(',') || 'empty' });
       send({ kind: 'done', pages, mode, reason: why.join(',') });
     } catch (e) {

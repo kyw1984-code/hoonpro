@@ -12,7 +12,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, Download, FolderOpen, RefreshCw, X } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
-import { ADS_URL, EXT_INSTALL_URL, EXT_STORE_URL, EXT_VIA_STORE, WING_URL } from '../lib/hoonproExt';
+import { ADS_URL, EXT_INSTALL_URL, EXT_STORE_URL, EXT_VIA_STORE, SHOP_URL, WING_URL } from '../lib/hoonproExt';
 
 const OPEN_EVENT = 'hoonpro-ext-install-open';
 const EXT_PAGE = 'chrome://extensions';
@@ -140,8 +140,9 @@ export function ExtInstallGuideHost() {
               <p className={`mt-2 ${hint}`}>폴더를 고르는 창이 뜨면 2번에서 생긴 <b className="text-ink">hoonpro-extension</b> 폴더를 한 번 눌러 고르고 <b className="text-ink">[폴더 선택]</b>을 누르세요. 목록에 <b className="text-ink">쇼크트리AI</b>가 보이면 설치된 것입니다.</p>
             </Step>
 
-            <Step n={6} title="쿠팡윙 · 광고센터에 로그인하고, 이 화면을 새로고침합니다">
+            <Step n={6} title="쿠팡 · 쿠팡윙 · 광고센터를 열어 두고, 이 화면을 새로고침합니다">
               <div className="flex flex-wrap items-center gap-2">
+                <a href={SHOP_URL} target="_blank" rel="noopener noreferrer" className="rounded-control border border-line px-3 py-2 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">쿠팡 열기</a>
                 <a href={WING_URL} target="_blank" rel="noopener noreferrer" className="rounded-control border border-line px-3 py-2 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">쿠팡윙 열기</a>
                 <a href={ADS_URL} target="_blank" rel="noopener noreferrer" className="rounded-control border border-line px-3 py-2 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">광고센터 열기</a>
                 <button type="button" onClick={() => window.location.reload()} className="inline-flex items-center gap-1.5 rounded-control bg-ink px-3 py-2 text-[12.5px] font-semibold text-paper hover:opacity-90">
@@ -152,6 +153,7 @@ export function ExtInstallGuideHost() {
                 화면 위 표시등이
                 <span className="inline-flex items-center gap-2 rounded-full border border-line px-2 py-0.5 text-[11px]">
                   <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-positive" />확장프로그램</span>
+                  <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-positive" />쿠팡</span>
                   <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-positive" />쿠팡윙</span>
                   <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-positive" />광고센터</span>
                 </span>
