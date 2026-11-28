@@ -742,6 +742,8 @@ async function fetchViaUnlocker(
   // 의심될 때는 부르는 쪽에서 훨씬 길게 준다. 연달아 두드리면 더 막힌다.
   backoffMs = 1500,
   timeoutMs = UNLOCKER_TIMEOUT_MS,
+  // 나가는 나라를 고정한다 (예: "kr"). 쿠팡은 해외 주소에서 온 요청을 더 자주 막는다
+  country?: string,
   // 실패했을 때 응답 본문을 조금 남긴다. 예전에는 길이만 알려주고 내용은
   // 버려서, "len=177"만 보고는 쿠팡이 막은 것인지 Bright Data가 거절한 것인지
   // 구분할 수가 없었다. 화면에는 관리자에게만 보여주고 로그에는 늘 남긴다.
@@ -767,6 +769,7 @@ async function fetchViaUnlocker(
           zone: BRIGHTDATA_UNLOCKER_ZONE,
           url: targetUrl,
           format: "raw",
+          ...(country ? { country } : {}),
           ...(extraHeaders && Object.keys(extraHeaders).length ? { headers: extraHeaders } : {}),
         }),
         signal: ctrl.signal,
@@ -2202,8 +2205,10 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
     // 쿠팡이 정렬·개수를 붙인 주소만 골라 막는 것인지 가려내려는 것이기도 하다 — 어느 쪽이 통했는지 남긴다.
     if (!result.ok) {
       const plain = `https://www.coupang.com/np/search?component=&q=${encodeURIComponent(keyword)}&channel=user`;
-      const second = await fetchViaUnlocker(plain, 0, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 2000, 25_000);
-      console.warn("[소싱] 기본 주소로 다시 시도", { keyword, firstError: String(result.error ?? "").slice(0, 80), plainOk: second.ok, plainLen: second.html?.length ?? 0, plainError: String(second.error ?? "").slice(0, 80) });
+      // Bright Data가 'expect_element'(받은 화면이 검색 결과가 아님 = 쿠팡이 막은 화면)로 거절한다.
+      // 한국 주소에서 나가게 해서 다시 불러 본다 — 통하는지 기록으로 가린다.
+      const second = await fetchViaUnlocker(plain, 1, 20000, { userId: decoded?.userId ?? null, feature: "sourcing-products" }, undefined, 1500, 25_000, "kr");
+      console.warn("[소싱] 기본 주소 + 한국 주소로 다시 시도", { keyword, firstError: String(result.error ?? "").slice(0, 80), plainOk: second.ok, plainLen: second.html?.length ?? 0, plainError: String(second.error ?? "").slice(0, 80) });
       if (second.ok) result = second;
     }
     if (result.ok) {
