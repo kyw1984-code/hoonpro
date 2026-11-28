@@ -103,40 +103,22 @@ chrome.runtime.onConnect.addListener(port => {
   });
 });
 
-// ── 로그인 상태 (화면 위 표시등용) ──
-// 첫 화면을 열어 보고 로그인 화면으로 돌려보내는지로 가린다. 로그인 화면은 다른
-// 주소(xauth 등)라 요청이 실패하거나 주소가 바뀐다. 연달아 묻는 것만 막게 5초 동안 기억한다.
-async function loggedIn(base) {
+// ── 연결 상태 (화면 위 표시등용) ──
+// 초록 = 지금 이 크롬에 그 화면이 열려 있고 로그인돼 있다. 탭을 닫으면 회색이다.
+// 로그인이 남아 있는지만 보면 화면을 꺼 둔 채로도 초록이라 헷갈린다. 로그인 화면은
+// 다른 주소(xauth 등)로 넘어가므로, 탭의 주소가 그 사이트 안에 있으면 로그인된 것이다.
+async function openAndLoggedIn(base) {
   try {
-    const res = await fetch(base + '/', { credentials: 'include', redirect: 'follow', cache: 'no-store' });
-    if (!res.ok) return false;
-    const u = new URL(res.url);
-    return u.origin === base && !/login|signin|sso|auth/i.test(u.pathname);
-  } catch { return false; }
-}
-// 광고센터는 첫 화면이 다른 주소를 거쳐 돌아오는 경우가 있어 위 방법만으로는 놓친다.
-// 열려 있는 광고센터 탭 → 첫 화면 → 보고서 API 순으로 하나라도 통하면 로그인으로 본다.
-async function adsLoggedIn() {
-  try {
-    const tabs = await chrome.tabs.query({ url: ADS + '/*' });
-    if (tabs.some(t => { try { return !/login|signin/i.test(new URL(t.url).pathname); } catch { return false; } })) return true;
-  } catch { /* 다음 방법으로 */ }
-  if (await loggedIn(ADS)) return true;
-  try {
-    const res = await fetch(ADS + '/marketing-reporting/v2/graphql', {
-      method: 'POST', credentials: 'include', cache: 'no-store',
-      headers: { 'content-type': 'application/json', accept: '*/*' }, body: JSON.stringify({ query: '{__typename}' }),
-    });
-    // 로그인이 풀렸으면 401·403, 로그인돼 있으면 200(또는 질의 오류 400)
-    return res.status === 200 || res.status === 400;
+    const tabs = await chrome.tabs.query({ url: base + '/*' });
+    return tabs.some(t => { try { const u = new URL(t.url); return u.origin === base && !/login|signin|sso/i.test(u.pathname); } catch { return false; } });
   } catch { return false; }
 }
 let statusCache = { at: 0, value: null };
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'status') return;
   (async () => {
-    if (!statusCache.value || Date.now() - statusCache.at > 5000) {
-      const [wing, ads] = await Promise.all([loggedIn(WING), adsLoggedIn()]);
+    if (!statusCache.value || Date.now() - statusCache.at > 2000) {
+      const [wing, ads] = await Promise.all([openAndLoggedIn(WING), openAndLoggedIn(ADS)]);
       statusCache = { at: Date.now(), value: { wing, ads } };
     }
     sendResponse(statusCache.value);
@@ -150,30 +132,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 const SHOP = 'https://www.coupang.com';
 const looksLikeSearch = html => typeof html === 'string' && html.length >= 20000 && /\/vp\/products\/\d+/.test(html);
 
-async function searchInTab(url, why) {
-  const tab = await chrome.tabs.create({ url, active: false });
+// 쿠팡 화면을 잠깐 여는 자리. 뒤에 숨은 탭으로 열면 크롬이 그 탭의 동작을 늦춰서, 쿠팡이
+// 처음에 내보내는 확인 화면(몇 초 뒤 스스로 넘어간다)이 제때 넘어가지 못한다 — 실제로
+// 3.6KB짜리 확인 화면만 읽혔다. 그래서 작은 별도 창으로 연다 (앞으로 나서지는 않는다).
+async function openAside(url) {
   try {
-    await new Promise(resolve => {
-      const done = (id, info) => { if (id === tab.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
-      chrome.tabs.onUpdated.addListener(done);
-      setTimeout(resolve, 15000);
-    });
-    // 상품 목록이 늦게 그려지는 경우를 위해 몇 번 다시 읽는다
+    const win = await chrome.windows.create({ url, type: 'popup', focused: false, width: 520, height: 700 });
+    const tab = win.tabs && win.tabs[0];
+    if (tab) return { tabId: tab.id, close: async () => { try { await chrome.windows.remove(win.id); } catch { /* 이미 닫혔다 */ } } };
+  } catch { /* 창을 못 열면 탭으로 */ }
+  const tab = await chrome.tabs.create({ url, active: false });
+  return { tabId: tab.id, close: async () => { try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ } } };
+}
+const waitLoaded = (tabId, ms) => new Promise(resolve => {
+  const done = (id, info) => { if (id === tabId && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
+  chrome.tabs.onUpdated.addListener(done);
+  setTimeout(() => { chrome.tabs.onUpdated.removeListener(done); resolve(); }, ms);
+});
+
+async function searchInTab(url, why) {
+  const aside = await openAside(url);
+  try {
+    await waitLoaded(aside.tabId, 12000);
+    // 확인 화면이 넘어가고 상품 목록이 그려질 때까지 여러 번 다시 읽는다 (최대 약 20초)
     let last = 'empty';
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 16; i++) {
       try {
-        const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.documentElement.outerHTML });
-        const html = res && res.result;
-        if (looksLikeSearch(html)) return html;
-        last = 'len=' + (typeof html === 'string' ? html.length : 'none');
+        const [res] = await chrome.scripting.executeScript({ target: { tabId: aside.tabId }, func: () => ({ html: document.documentElement.outerHTML, title: document.title }) });
+        const r = res && res.result;
+        if (r && looksLikeSearch(r.html)) return r.html;
+        // 화면 제목만 남긴다 — 확인 화면인지 거절 화면인지 가리려고 (내용은 남기지 않는다)
+        last = 'len=' + (r && typeof r.html === 'string' ? r.html.length : 'none') + ' title=' + String((r && r.title) || '').slice(0, 30);
       } catch (e) { last = 'script:' + String((e && e.message) || e).slice(0, 60); }
-      await new Promise(r => setTimeout(r, 1000));
+      await new Promise(r => setTimeout(r, 1200));
     }
-    try { const t = await chrome.tabs.get(tab.id); last += ' at=' + new URL(t.url).pathname.slice(0, 30); } catch { /* 무시 */ }
+    try { const t = await chrome.tabs.get(aside.tabId); last += ' at=' + new URL(t.url).pathname.slice(0, 30); } catch { /* 무시 */ }
     why.push('tab:' + last);
     return null;
   } finally {
-    try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ }
+    await aside.close();
   }
 }
 
@@ -242,13 +239,11 @@ chrome.runtime.onConnect.addListener(port => {
         pages = [first].concat(rest.filter(Boolean));
       } else if (referer) {
         mode = 'tab';
-        const tab = await chrome.tabs.create({ url: referer, active: false });
+        const aside = await openAside(referer);
+        const tab = { id: aside.tabId };
         try {
-          await new Promise(resolve => {
-            const done = (id, info) => { if (id === tab.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
-            chrome.tabs.onUpdated.addListener(done);
-            setTimeout(resolve, 15000);
-          });
+          await waitLoaded(tab.id, 12000);
+          await new Promise(r => setTimeout(r, 2500)); // 확인 화면이 넘어갈 시간
           const [res] = await chrome.scripting.executeScript({
             target: { tabId: tab.id }, world: 'MAIN', args: [urls],
             func: async list => {
@@ -266,7 +261,7 @@ chrome.runtime.onConnect.addListener(port => {
           pages = got.filter(looksLikeReviews);
           if (pages.length === 0) why.push('tab:' + got.map(t => String(t).slice(0, 12)).join('/').slice(0, 60));
         } finally {
-          try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ }
+          await aside.close();
         }
       }
       if (pages.length === 0) return send({ kind: 'error', reason: why.join(',') || 'empty' });

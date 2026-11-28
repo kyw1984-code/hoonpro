@@ -49,9 +49,9 @@ export function ExtStatus() {
     { key: 'ext', label: '확장프로그램', on: !!st.ext, href: '', action: '설치 방법',
       off: '쇼크트리AI 확장프로그램을 설치하세요. [설치 방법]을 누르면 그림으로 안내합니다.' },
     { key: 'wing', label: '쿠팡윙', on: st.wing === true, href: WING_URL, action: '윙 열기',
-      off: oldExt ? '확장프로그램이 새 버전으로 바뀌면 표시됩니다. 지금도 윙에 로그인돼 있으면 가져오기는 됩니다.' : '같은 크롬에서 wing.coupang.com에 로그인하세요. 경쟁 상품 판매 데이터를 가져올 때 필요합니다.' },
+      off: oldExt ? '확장프로그램이 새 버전으로 바뀌면 표시됩니다. 지금도 윙에 로그인돼 있으면 가져오기는 됩니다.' : '같은 크롬에서 쿠팡윙을 열고 로그인해 두세요. 윙 탭을 닫으면 회색으로 바뀝니다. 경쟁 상품 판매 데이터를 가져올 때 필요합니다.' },
     { key: 'ads', label: '광고센터', on: st.ads === true, href: ADS_URL, action: '광고센터 열기',
-      off: oldExt ? '확장프로그램이 새 버전으로 바뀌면 표시됩니다. 지금도 광고센터에 로그인돼 있으면 가져오기는 됩니다.' : '같은 크롬에서 advertising.coupang.com에 로그인하세요. 광고비 보고서를 가져올 때 필요합니다.' },
+      off: oldExt ? '확장프로그램이 새 버전으로 바뀌면 표시됩니다. 지금도 광고센터에 로그인돼 있으면 가져오기는 됩니다.' : '같은 크롬에서 광고센터를 열고 로그인해 두세요. 광고센터 탭을 닫으면 회색으로 바뀝니다. 광고비 보고서를 가져올 때 필요합니다.' },
   ];
   const dot = (on: boolean) => <i className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${on ? 'bg-positive' : 'bg-ink-3/45'}`} />;
   const ready = items.filter(i => i.on).length;
@@ -76,7 +76,7 @@ export function ExtStatus() {
             </button>
           </div>
           <p className="mb-3 text-[11.5px] leading-relaxed text-ink-3">
-            확장프로그램을 설치한 뒤, <b className="text-ink-2">같은 크롬</b>에서 쿠팡윙과 광고센터에 로그인해 두세요. 세 개가 모두 초록이면 버튼 하나로 가져옵니다.
+            확장프로그램을 설치한 뒤, <b className="text-ink-2">같은 크롬</b>에서 쿠팡윙과 광고센터를 열어 로그인해 두세요. 세 개가 모두 초록이면 버튼 하나로 가져옵니다.
           </p>
           <ol className="space-y-2.5">
             {items.map((i, n) => (

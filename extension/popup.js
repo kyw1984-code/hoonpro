@@ -2,7 +2,7 @@
 chrome.runtime.sendMessage({ type: 'status' }, r => {
   const set = (id, ok, host) => {
     const el = document.getElementById(id);
-    el.textContent = ok ? '로그인됨' : '로그인 필요 (' + host + ')';
+    el.textContent = ok ? '열려 있음 · 로그인됨' : '꺼져 있음 (' + host + ' 을 열어 로그인하세요)';
     el.className = ok ? 'ok' : 'no';
   };
   set('wing', !!(r && r.wing), 'wing.coupang.com');
