@@ -592,7 +592,7 @@ export function SourcingFinder() {
   // [데이터 가져오기]로 판매 데이터를 받은 뒤에만 보여준다 — 받기 전에는 근거가 노출 자리뿐이라 숫자가 앞서 나간다
   const hasSalesData = displayProducts.length > 0 && displayProducts.filter(p => wingStats[p.productId]).length * 2 >= displayProducts.length;
   // 필터(브랜드 제외·가격)와 상관없이 검색 화면 전체로 센다 — 필터가 광고 자리를 빼면 비중이 달라진다
-  const typeMix = hasSalesData ? exposureMix(products) : null;
+  const typeMix = hasSalesData ? exposureMix(products, p => wingStats[p.productId]?.pv28) : null;
   const shownCategories = displayProducts.map(p => wingStats[p.productId]?.category).filter((c): c is string => !!c);
   const shownPrices = displayProducts.map(p => p.productPrice).filter(v => v > 0);
   const shownPrice = shownPrices.length > 0
@@ -1340,7 +1340,9 @@ export function SourcingFinder() {
                         <span className="text-positive">검색 {typeMix.search}%</span>
                         <span className="text-critical">광고 {typeMix.ad}%</span>
                         <span className="ml-auto text-[11px] font-normal text-ink-3">
-                          상위 {typeMix.total}개 중 광고 자리 {typeMix.adSlots}개 · 윗자리일수록 많이 보인다고 보고 계산한 추정치
+                          상위 {typeMix.total}개 중 광고 자리 {typeMix.adSlots}개
+                          {typeMix.adClickShare != null && <> · 광고 자리 상품의 클릭 비중 <b className="font-semibold text-ink-2">{typeMix.adClickShare}%</b></>}
+                          {' '}· 윗자리일수록 많이 보인다고 보고 계산한 추정치
                         </span>
                       </div>
                     </div>

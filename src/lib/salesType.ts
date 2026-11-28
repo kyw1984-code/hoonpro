@@ -59,16 +59,37 @@ export function salesTypeMix<T extends { productId: string; isAd: boolean; organ
  * 검색 화면의 노출 비중 (추정) — 광고 자리가 가져가는 눈길의 몫.
  *
  * 상품 수로 세면 광고는 50여 개 중 10개 안팎(약 17%)이지만, 광고는 1·2위 같은
- * 맨 윗자리에 몰려 있어 실제로 보이는 몫은 훨씬 크다. 쿠팡 인사이트가 보여주는
- * 값(광고 노출 50%대)도 노출 횟수 기준이다. 그래서 자리마다 1/순위의 무게를 주어
- * 윗자리일수록 많이 보인다고 보고 센다. 실제 키워드 12개로 견줘 보니 35~51%가 나왔다.
- * 노출 횟수를 직접 아는 것은 아니므로 추정이다.
+ * 맨 윗자리에 몰려 있어 실제로 보이는 몫은 훨씬 크다. 그래서 자리마다
+ * 순위^-1.25의 무게를 주어 윗자리일수록 많이 보인다고 보고 센다.
+ *
+ * 지수 1.25는 쿠팡 인사이트(카테고리 분석)의 실제 광고 노출 비중과 견줘 맞춘 값이다
+ * (2026-11): 남성 라운드넥 55.9% ↔ '남자니트' 57%, 후드집업 51.7%·50.2% ↔ '후드집업' 54%.
+ * 지수 1.0이면 47%·43%로 낮게, 1.5면 67%·64%로 높게 나왔다.
+ *
+ * 한계: 쿠팡 검색 화면의 광고 자리는 키워드가 달라도 거의 같은 곳에 있어, 이 값은
+ * 시장마다 크게 벌어지지 않는다 (인사이트는 7.7%~62.8%). 그래서 광고 자리 상품이
+ * 실제로 받은 클릭의 몫(윙 28일)을 함께 준다 — 이쪽은 시장마다 다르다.
  */
-export function exposureMix<T extends { rank: number; isAd: boolean }>(products: T[]): { search: number; ad: number; adSlots: number; total: number } | null {
+const EXPOSURE_EXPONENT = 1.25;
+
+export function exposureMix<T extends { rank: number; isAd: boolean }>(
+  products: T[], clicks?: (p: T) => number | null | undefined,
+): { search: number; ad: number; adSlots: number; total: number; adClickShare: number | null } | null {
   const ranked = products.filter(p => p.rank > 0);
   if (ranked.length === 0) return null;
   let ad = 0, all = 0;
-  for (const p of ranked) { const w = 1 / p.rank; all += w; if (p.isAd) ad += w; }
+  for (const p of ranked) { const w = Math.pow(p.rank, -EXPOSURE_EXPONENT); all += w; if (p.isAd) ad += w; }
   const adPct = Math.round((ad / all) * 100);
-  return { search: 100 - adPct, ad: adPct, adSlots: ranked.filter(p => p.isAd).length, total: ranked.length };
+  // 광고 자리 상품의 클릭 몫 — 광고·검색 양쪽 모두 클릭수를 아는 상품이 절반은 돼야 낸다
+  let adClickShare: number | null = null;
+  if (clicks) {
+    const half = (list: T[]) => list.length > 0 && list.filter(p => clicks(p) != null).length * 2 >= list.length;
+    const ads = ranked.filter(p => p.isAd), rest = ranked.filter(p => !p.isAd);
+    if (half(ads) && half(rest)) {
+      const sum = (list: T[]) => list.reduce((a, p) => a + (clicks(p) || 0), 0);
+      const total = sum(ads) + sum(rest);
+      if (total > 0) adClickShare = Math.round((sum(ads) / total) * 100);
+    }
+  }
+  return { search: 100 - adPct, ad: adPct, adSlots: ranked.filter(p => p.isAd).length, total: ranked.length, adClickShare };
 }

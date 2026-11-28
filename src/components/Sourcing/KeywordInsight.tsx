@@ -65,7 +65,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
   const totalSales = known.reduce((a, p) => a + (stats[p.productId].sales28 || 0), 0);
   const totalRevenue = known.reduce((a, p) => a + (stats[p.productId].sales28 || 0) * p.productPrice, 0);
   // 판매 데이터를 받은 뒤에만 비중을 보여준다 (소싱AI 위쪽 카드와 같은 기준)
-  const mix = known.length * 2 >= products.length ? exposureMix(products) : null;
+  const mix = known.length * 2 >= products.length ? exposureMix(products, p => stats[p.productId]?.pv28) : null;
   const topKeywords = useMemo(() => [...keywords].sort((a, b) => b.monthlyVolume - a.monthlyVolume).slice(0, 30), [keywords]);
 
   const stat = (label: string, v: string, sub?: string) => (
@@ -104,7 +104,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
                 <>
                   <p className="whitespace-nowrap text-ink-2"><i className="mr-1.5 inline-block h-2 w-2 rounded-full bg-positive" />검색 <b className="ml-1 tabular-nums text-ink">{mix.search}%</b></p>
                   <p className="whitespace-nowrap text-ink-2"><i className="mr-1.5 inline-block h-2 w-2 rounded-full bg-critical" />광고 <b className="ml-1 tabular-nums text-ink">{mix.ad}%</b></p>
-                  <p className="text-[10.5px] text-ink-3">광고 자리 {mix.adSlots}개 · 윗자리 가중</p>
+                  <p className="text-[10.5px] text-ink-3">광고 자리 {mix.adSlots}개{mix.adClickShare != null ? ` · 클릭 비중 ${mix.adClickShare}%` : ''}</p>
                 </>
               )}
               {!mix && <p className="max-w-[190px] text-ink-3">위 [데이터 가져오기]를 누르면 표시됩니다.</p>}
