@@ -149,20 +149,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 const SHOP = 'https://www.coupang.com';
 const looksLikeSearch = html => typeof html === 'string' && html.length >= 20000 && /\/vp\/products\/\d+/.test(html);
 
-async function searchInTab(url) {
+async function searchInTab(url, why) {
   const tab = await chrome.tabs.create({ url, active: false });
   try {
     await new Promise(resolve => {
       const done = (id, info) => { if (id === tab.id && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
       chrome.tabs.onUpdated.addListener(done);
-      setTimeout(resolve, 20000);
+      setTimeout(resolve, 15000);
     });
     // 상품 목록이 늦게 그려지는 경우를 위해 몇 번 다시 읽는다
-    for (let i = 0; i < 4; i++) {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.documentElement.outerHTML });
-      if (res && looksLikeSearch(res.result)) return res.result;
-      await new Promise(r => setTimeout(r, 1200));
+    let last = 'empty';
+    for (let i = 0; i < 6; i++) {
+      try {
+        const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.documentElement.outerHTML });
+        const html = res && res.result;
+        if (looksLikeSearch(html)) return html;
+        last = 'len=' + (typeof html === 'string' ? html.length : 'none');
+      } catch (e) { last = 'script:' + String((e && e.message) || e).slice(0, 60); }
+      await new Promise(r => setTimeout(r, 1000));
     }
+    try { const t = await chrome.tabs.get(tab.id); last += ' at=' + new URL(t.url).pathname.slice(0, 30); } catch { /* 무시 */ }
+    why.push('tab:' + last);
     return null;
   } finally {
     try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ }
@@ -174,20 +181,27 @@ chrome.runtime.onConnect.addListener(port => {
   port.onMessage.addListener(async msg => {
     const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
     const keyword = String(msg.keyword || '').trim().slice(0, 100);
-    if (!keyword) return send({ kind: 'error', message: '검색어가 없습니다.' });
+    if (!keyword) return send({ kind: 'error', message: '검색어가 없습니다.', reason: 'nokeyword' });
     const url = SHOP + '/np/search?q=' + encodeURIComponent(keyword) + '&channel=user&sorter=scoreDesc&listSize=60';
+    // 왜 못 읽었는지 짧게 남긴다 (주소·상태만, 화면 내용은 남기지 않는다) — 고칠 수 있게
+    const why = [];
     try {
       let html = null;
+      // 바로 읽기는 8초만 기다린다. 쿠팡이 대답 없이 붙들면 탭 방식까지 못 가고 시간이 다 간다
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
       try {
-        const res = await fetch(url, { credentials: 'include', cache: 'no-store', headers: { accept: 'text/html,application/xhtml+xml' } });
-        if (res.ok) { const t = await res.text(); if (looksLikeSearch(t)) html = t; }
-      } catch { /* 탭으로 다시 */ }
+        const res = await fetch(url, { credentials: 'include', cache: 'no-store', headers: { accept: 'text/html,application/xhtml+xml' }, signal: ctrl.signal });
+        if (res.ok) { const t = await res.text(); if (looksLikeSearch(t)) html = t; else why.push('direct:len=' + t.length); }
+        else why.push('direct:' + res.status);
+      } catch (e) { why.push('direct:' + (e && e.name === 'AbortError' ? 'timeout' : 'fail')); }
+      finally { clearTimeout(timer); }
       let mode = 'direct';
-      if (!html) { mode = 'tab'; html = await searchInTab(url); }
-      if (!html) return send({ kind: 'error', message: '쿠팡 검색 화면을 읽지 못했습니다.' });
-      send({ kind: 'done', html, mode });
+      if (!html) { mode = 'tab'; html = await searchInTab(url, why); }
+      if (!html) return send({ kind: 'error', message: '쿠팡 검색 화면을 읽지 못했습니다.', reason: why.join(',') });
+      send({ kind: 'done', html, mode, reason: why.join(',') });
     } catch (e) {
-      send({ kind: 'error', message: '쿠팡 검색 중 오류: ' + (e && e.message ? e.message : String(e)) });
+      send({ kind: 'error', message: '쿠팡 검색 중 오류', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
     }
   });
 });

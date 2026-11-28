@@ -105,17 +105,20 @@ export function versionAtLeast(a: string | null, b: string): boolean {
   return true;
 }
 
-/** 확장에게 쿠팡 검색 화면을 읽어 오게 한다 (1.2.0부터). 실패하면 null — 부르는 쪽이 서버 수집으로 넘어간다 */
-export function runCoupangSearchViaExtension(keyword: string, ms = 35_000): Promise<string | null> {
+/**
+ * 확장에게 쿠팡 검색 화면을 읽어 오게 한다 (1.2.0부터). 실패하면 html이 null — 부르는 쪽이
+ * 서버 수집으로 넘어간다. reason은 왜 못 읽었는지(또는 어느 길로 읽었는지)의 짧은 기록이다.
+ */
+export function runCoupangSearchViaExtension(keyword: string, ms = 45_000): Promise<{ html: string | null; reason: string }> {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return new Promise(resolve => {
     const onMsg = (ev: MessageEvent) => {
       const d = ev.data;
       if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
-      if (d.kind === 'done') { cleanup(); resolve(typeof d.html === 'string' ? d.html : null); }
-      else if (d.kind === 'error') { cleanup(); resolve(null); }
+      if (d.kind === 'done') { cleanup(); resolve({ html: typeof d.html === 'string' ? d.html : null, reason: `ok:${d.mode || ''}${d.reason ? ',' + d.reason : ''}` }); }
+      else if (d.kind === 'error') { cleanup(); resolve({ html: null, reason: String(d.reason || 'error') }); }
     };
-    const timer = setTimeout(() => { cleanup(); resolve(null); }, ms);
+    const timer = setTimeout(() => { cleanup(); resolve({ html: null, reason: 'page-timeout' }); }, ms);
     const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
     window.addEventListener('message', onMsg);
     window.postMessage({ hoonproExt: true, type: 'coupang-search', requestId, keyword }, window.location.origin);
