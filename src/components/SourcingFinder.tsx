@@ -23,6 +23,7 @@ import { SaveToWorksButton } from './SaveToWorks';
 import { useWingStats, WingStatLine, WingStatsBar, type ProductView } from './Sourcing/WingStats';
 import { KeywordInsight } from './Sourcing/KeywordInsight';
 import { ExtInstallBanner } from './Sourcing/ExtInstallBanner';
+import { extensionVersion, runCoupangSearchViaExtension, versionAtLeast } from '../lib/hoonproExt';
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, salesTypeMix, salesTypeOf, type SalesType } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
@@ -212,7 +213,7 @@ export function SourcingFinder() {
   // 1688 소싱처(중달이) 팝업 — 추천인 코드 복사와 이동 버튼만 둔다
   const [referralModal, setReferralModal] = useState<{ imageUrl: string; copied: boolean; blocked: boolean } | null>(null);
   const [rocketFilter, setRocketFilter] = useState<'all' | 'general' | 'jet' | 'rocket'>('all');
-  const [prodSort, setProdSort] = useState<'opportunityScore' | 'reviewCount' | 'rank' | 'priceAsc'>('opportunityScore');
+  const [prodSort, setProdSort] = useState<'opportunityScore' | 'reviewCount' | 'rank' | 'priceAsc'>('rank');
   const [excludeBrands, setExcludeBrands] = useState(true);
   const [gemMode, setGemMode] = useState(false);
   const [prodMinPrice, setProdMinPrice] = useState('');
@@ -432,8 +433,27 @@ export function SourcingFinder() {
     try {
       const params = new URLSearchParams({ type: 'products', keyword: kw });
       if (volume > 0) params.set('volume', String(volume));
-      const res = await fetch(`/api/sourcing?${params.toString()}`, { headers: authHeaders() });
-      const data = await readJson(res);
+      // 확장프로그램(1.2.0+)이 있으면 내 크롬으로 쿠팡 검색 화면을 읽어 보낸다 — 빠르고 차단이 거의 없다.
+      // 서버에 최근 결과가 있으면 그걸 쓰고, 확장이 못 읽으면 예전처럼 서버가 수집한다.
+      const url = `/api/sourcing?${params.toString()}`;
+      let res: Response | null = null;
+      let data: any = null;
+      if (versionAtLeast(extensionVersion(), '1.2.0')) {
+        res = await fetch(`${url}&browser=1`, { headers: authHeaders() });
+        data = await readJson(res);
+        if (res.ok && data?.needHtml) {
+          const html = await runCoupangSearchViaExtension(kw);
+          res = null;
+          if (html && html.length <= 4_000_000) {
+            res = await fetch(url, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+            data = await readJson(res);
+          }
+        }
+      }
+      if (!res) {
+        res = await fetch(url, { headers: authHeaders() });
+        data = await readJson(res);
+      }
       if (!res.ok || (data.error && !data.products?.length)) {
         setProdError(data.error || '상품 조회 실패');
         setProducts([]);
@@ -1304,9 +1324,9 @@ export function SourcingFinder() {
                       <ArrowUpDown className="w-3.5 h-3.5 text-ink-3" />
                       <select value={prodSort} onChange={e => setProdSort(e.target.value as any)}
                         className="cursor-pointer bg-transparent text-[12px] font-medium text-ink outline-none">
+                        <option value="rank">쿠팡 순위순</option>
                         <option value="opportunityScore">기회점수순</option>
                         <option value="reviewCount">리뷰 많은순</option>
-                        <option value="rank">쿠팡 노출순</option>
                         <option value="priceAsc">가격 낮은순</option>
                       </select>
                     </div>

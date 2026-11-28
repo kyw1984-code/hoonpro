@@ -111,8 +111,9 @@ export function ProductTable<T extends Row>({
             return (
               <tr key={p.productId} className="border-t border-line align-middle hover:bg-paper-2/60">
                 <td className="px-3 py-2.5">
-                  <a href={p.productUrl} target="_blank" rel="noopener noreferrer">
+                  <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="relative block w-12">
                     <img src={p.productImage} alt="" loading="lazy" className="h-12 w-12 rounded-control border border-line bg-white object-cover" />
+                    <span title="쿠팡 검색 화면에서의 실제 순위 (광고 포함)" className="absolute -left-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded bg-accent px-1 text-[10.5px] font-bold text-white">{p.rank}</span>
                   </a>
                 </td>
                 <td className="max-w-[320px] px-3 py-2.5">

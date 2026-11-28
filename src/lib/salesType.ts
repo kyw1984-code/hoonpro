@@ -36,7 +36,13 @@ export function salesTypeMix<T extends { productId: string; isAd: boolean; organ
   if (products.length === 0) return null;
   const known = products.filter(p => sales(p) != null);
   const totalSales = known.reduce((a, p) => a + (sales(p) || 0), 0);
-  const bySales = known.length * 2 >= products.length && totalSales > 0;
+  // 판매량으로 세려면 유형마다 판매량을 아는 상품이 절반은 돼야 한다. 광고 상품만
+  // 판매량이 비어 있으면 그 몫이 0으로 잡혀 검색 비중이 부풀려진다 — 그럴 땐 상품 수로 센다.
+  const covered = (['organic', 'mixed', 'ad'] as SalesType[]).every(t => {
+    const all = products.filter(p => salesTypeOf(p) === t);
+    return all.length === 0 || all.filter(p => sales(p) != null).length * 2 >= all.length;
+  });
+  const bySales = covered && known.length * 2 >= products.length && totalSales > 0;
   const sum: Record<SalesType, number> = { organic: 0, mixed: 0, ad: 0 };
   for (const p of bySales ? known : products) sum[salesTypeOf(p)] += bySales ? (sales(p) || 0) : 1;
   const total = bySales ? totalSales : products.length;
