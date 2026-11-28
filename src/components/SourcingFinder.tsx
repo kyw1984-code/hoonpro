@@ -1206,7 +1206,7 @@ export function SourcingFinder() {
                         </span>
                       </div>
                     </div>
-                    <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${typeMix ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       <div className="bg-paper-2 rounded-card p-4 border border-line">
                         <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-2 mb-2">배송 유형 (상위 {market.totalOnPage}개)</p>
                         <div className="flex h-2.5 w-full rounded-full overflow-hidden bg-line mb-2">
@@ -1220,24 +1220,6 @@ export function SourcingFinder() {
                           <span className="text-positive">일반 {market.generalCount}</span>
                         </div>
                       </div>
-                      {typeMix && (
-                        <div className="bg-paper-2 rounded-card p-4 border border-line">
-                          <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-2 mb-2">검색 · 광고 판매 비중 (추정)</p>
-                          <div className="flex h-2.5 w-full rounded-full overflow-hidden bg-line mb-2">
-                            {(['organic', 'mixed', 'ad'] as SalesType[]).map(t => (
-                              <div key={t} style={{ width: `${typeMix.share[t]}%` }} className={`h-full ${SALES_TYPE[t].bar}`} />
-                            ))}
-                          </div>
-                          <div className="flex justify-between text-[10px] font-semibold">
-                            <span className="text-positive">검색 {typeMix.share.organic}%</span>
-                            <span className="text-caution">혼합 {typeMix.share.mixed}%</span>
-                            <span className="text-critical">광고 의존 {typeMix.share.ad}%</span>
-                          </div>
-                          <p className="mt-1.5 text-[11px] leading-snug text-ink-3">
-                            {typeMix.basis === 'sales' ? `판매량 기준 · 상품 ${typeMix.total}개` : `상품 수 기준 · ${typeMix.total}개`} · 검색 노출 자리로 가른 추정치
-                          </p>
-                        </div>
-                      )}
                       <div className="bg-paper-2 rounded-card p-4 border border-line">
                         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-3">리뷰 진입장벽</p>
                         <p className="text-xl font-semibold text-accent">중앙값 {market.medianReviews.toLocaleString()}</p>
@@ -1346,6 +1328,24 @@ export function SourcingFinder() {
                   {/* 상품 그리드 */}
                   {displayProducts.length > 0 && <CategoryMix current={shownCategories} refreshKey={shownCategories.length} />}
                   <WingStatsBar keyword={activeKeyword ?? ''} products={displayProducts} stats={wingStats} view={productView} onView={changeProductView} onSaved={() => void reloadWingStats()} />
+                  {typeMix && productView !== 'rank' && (
+                    <div className="mb-4 rounded-card border border-line bg-paper p-4">
+                      <p className="mb-2 text-[12.5px] font-semibold text-ink">검색 · 광고 판매 비중 <span className="font-normal text-ink-3">(추정)</span></p>
+                      <div className="mb-2 flex h-3 w-full overflow-hidden rounded-full bg-line">
+                        {(['organic', 'mixed', 'ad'] as SalesType[]).map(t => (
+                          <div key={t} style={{ width: `${typeMix.share[t]}%` }} className={`h-full ${SALES_TYPE[t].bar}`} />
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] font-semibold">
+                        <span className="text-positive">검색 {typeMix.share.organic}%</span>
+                        <span className="text-caution">혼합 {typeMix.share.mixed}%</span>
+                        <span className="text-critical">광고 의존 {typeMix.share.ad}%</span>
+                        <span className="ml-auto text-[11px] font-normal text-ink-3">
+                          {typeMix.basis === 'sales' ? `판매량 기준 · 상품 ${typeMix.total}개` : `상품 수 기준 · ${typeMix.total}개`} · 검색 노출 자리로 가른 추정치
+                        </span>
+                      </div>
+                    </div>
+                  )}
                   {displayProducts.length > 0 && productView === 'rank' ? (
                     <KeywordInsight<Product>
                       keyword={activeKeyword ?? ''}
