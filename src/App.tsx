@@ -2,6 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
+import { ExtStatus } from './components/ExtStatus';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
 import { SourcingFinder } from './components/SourcingFinder';
 import { RankTracker } from './components/RankTracker';
@@ -503,6 +504,8 @@ export default function App() {
                   <span>오늘 {remainingCalls}회</span>
                 </span>
               )}
+              {/* 확장프로그램 · 쿠팡윙 · 광고센터 연결 표시등 */}
+              <ExtStatus />
               {/* 공지사항 — 업데이트·점검 안내. 사용 방법 왼쪽, 늘 같은 자리 */}
               <Notices compact className="sm:hidden" />
               <Notices className="hidden sm:flex" />

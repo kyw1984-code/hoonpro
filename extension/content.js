@@ -14,6 +14,16 @@
     var d = ev.data;
     if (!d || d.hoonproExt !== true) return;
     if (d.type === 'ping') { announce(); return; }
+    if (d.type === 'status') {
+      // 윙·광고센터에 로그인돼 있는지 — 화면 위 상태 표시등이 묻는다
+      try {
+        chrome.runtime.sendMessage({ type: 'status' }, function (r) {
+          var err = chrome.runtime.lastError;
+          window.postMessage({ hoonproExtReply: true, requestId: d.requestId, kind: 'status', wing: !err && !!(r && r.wing), ads: !err && !!(r && r.ads) }, location.origin);
+        });
+      } catch (e) { /* 확장이 갱신되는 중 — 답하지 않으면 화면이 '모름'으로 둔다 */ }
+      return;
+    }
     if (d.type !== 'wing-stats' && d.type !== 'ad-report') return;
 
     var port = chrome.runtime.connect({ name: d.type });

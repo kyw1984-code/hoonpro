@@ -75,3 +75,24 @@ export function base64ToBuffer(b64: string): ArrayBuffer {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out.buffer;
 }
+
+/** 크롬 웹스토어의 쇼크트리AI 설치 화면 */
+export const EXT_STORE_URL = 'https://chromewebstore.google.com/search/%EC%87%BC%ED%81%AC%ED%8A%B8%EB%A6%ACAI';
+export const WING_URL = 'https://wing.coupang.com/';
+export const ADS_URL = 'https://advertising.coupang.com/';
+
+/** 윙·광고센터 로그인 여부. 확장이 없거나 옛 버전(1.1.3 이하)이면 null — 알 수 없다 */
+export function getExtLoginStatus(ms = 6000): Promise<{ wing: boolean; ads: boolean } | null> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise(resolve => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId || d.kind !== 'status') return;
+      cleanup(); resolve({ wing: Boolean(d.wing), ads: Boolean(d.ads) });
+    };
+    const timer = setTimeout(() => { cleanup(); resolve(null); }, ms);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'status', requestId }, window.location.origin);
+  });
+}
