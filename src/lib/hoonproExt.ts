@@ -232,3 +232,23 @@ export function coupangExtUsed(reason: string): void {
 export function coupangExtReset(): void {
   try { localStorage.removeItem(GUARD_KEY); } catch { /* 저장이 막힌 브라우저 */ }
 }
+
+/**
+ * 쿠팡 직접 수집 시험 스위치 — 이 브라우저에서만 켠다.
+ * 기본은 꺼짐(EXT_COUPANG_MIN이 없는 버전). 주소에 ?coupang-ext=1 을 붙여 열면 이 브라우저에서
+ * 1.3.4 이상 확장프로그램으로 쿠팡을 읽고, ?coupang-ext=0 이면 다시 끈다. 쿠팡의 차단이 느슨해진
+ * 때에 운영자가 한 번 시험해 보려는 용도다 — 일반 사용자에게는 켜지지 않는다.
+ */
+const TRIAL_KEY = 'hoonpro_coupang_ext_trial';
+export function coupangExtTrial(set?: boolean): boolean {
+  try {
+    if (set === true) localStorage.setItem(TRIAL_KEY, '1');
+    if (set === false) localStorage.removeItem(TRIAL_KEY);
+    return localStorage.getItem(TRIAL_KEY) === '1';
+  } catch { return false; }
+}
+/** 지금 이 브라우저에서 쿠팡 수집을 확장프로그램에 맡길 수 있나 */
+export function coupangExtEnabled(): boolean {
+  const v = extensionVersion();
+  return versionAtLeast(v, EXT_COUPANG_MIN) || (coupangExtTrial() && versionAtLeast(v, '1.3.4'));
+}
