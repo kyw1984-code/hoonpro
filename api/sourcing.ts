@@ -730,6 +730,17 @@ async function logCost(
  */
 const UNLOCKER_TIMEOUT_MS = 60_000;
 
+/**
+ * 쿠팡 검색 주소 — 사람이 검색창에 쳤을 때 브라우저가 여는 것과 같은 모양.
+ *
+ * 예전에는 정렬·개수를 붙였다(&sorter=scoreDesc&listSize=60). 2026-11-28 밤부터 그 주소는 한국
+ * 주소로 나가도 403·빈 화면이 왔고, 같은 시각 이 모양은 바로 정상 화면(2MB)이 왔다. 쿠팡이 그
+ * 덧붙임을 자동 수집의 표시로 거르는 것으로 보인다. 한 쪽은 36개다.
+ */
+function coupangSearchUrl(keyword: string, page = 1): string {
+  return `https://www.coupang.com/np/search?component=&q=${encodeURIComponent(keyword)}&channel=user${page > 1 ? `&page=${page}` : ""}`;
+}
+
 async function fetchViaUnlocker(
   targetUrl: string,
   retries = 2,
@@ -1143,11 +1154,11 @@ function parseTotalCount(html: string): { totalCount: number; estimated: boolean
     const n = m ? parseInt(m[1].replace(/,/g, ""), 10) : 0;
     if (n > 0) return { totalCount: n, estimated: false };
   }
-  // 페이지네이션 어림: page=N 링크 중 가장 큰 N (listSize=60 기준)
+  // 페이지네이션 어림: page=N 링크 중 가장 큰 N (한 쪽 36개 기준)
   let maxPage = 0;
   for (const m of html.matchAll(/[?&]page=(\d{1,4})\b/g)) maxPage = Math.max(maxPage, parseInt(m[1], 10) || 0);
   if (maxPage === 0) for (const m of html.matchAll(/"(?:totalPage|totalPages|lastPage|pageCount)"\s*:\s*(\d{1,4})/g)) maxPage = Math.max(maxPage, parseInt(m[1], 10) || 0);
-  if (maxPage > 1) return { totalCount: maxPage * 60, estimated: true };
+  if (maxPage > 1) return { totalCount: maxPage * 36, estimated: true };
   return { totalCount: 0, estimated: false };
 }
 
@@ -1357,7 +1368,7 @@ async function fetchSearchProducts(keyword: string, decoded: any): Promise<{
         return { products: null, error: "사용량을 확인하지 못했습니다. 잠시 후 다시 시도해주세요." };
       }
     }
-    const url = `https://www.coupang.com/np/search?q=${encodeURIComponent(keyword)}&channel=user&sorter=scoreDesc&listSize=60`;
+    const url = coupangSearchUrl(keyword);
     // 1쪽 2회(≤120초) + 뒤 쪽 두 묶음 1회씩(≤120초) = 300초 안
     const result = await fetchViaUnlocker(url, 1, 20000, { userId: decoded?.userId ?? null, feature: "rank-check" });
     if (result.ok) {
@@ -1425,7 +1436,7 @@ async function fetchSearchPage(keyword: string, page: number, decoded: any): Pro
     }
   }
 
-  const url = `https://www.coupang.com/np/search?q=${encodeURIComponent(keyword)}&channel=user&sorter=scoreDesc&listSize=60&page=${page}`;
+  const url = coupangSearchUrl(keyword, page);
   const result = await fetchViaUnlocker(url, 0, 20000, { userId: decoded?.userId ?? null, feature: "rank-check-deep" });
   if (!result.ok) {
     // 이 페이지를 세고 돈까지 썼는데 결과가 없다. 세 것을 되돌린다.
@@ -2201,7 +2212,7 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
         return res.status(503).json({ error: "사용량을 확인하지 못했습니다. 잠시 후 다시 시도해주세요.", retryable: true });
       }
     }
-    const url = `https://www.coupang.com/np/search?q=${encodeURIComponent(keyword)}&channel=user&sorter=scoreDesc&listSize=60`;
+    const url = coupangSearchUrl(keyword);
     // 쿠팡이 빈 응답을 돌려주는 때(차단)가 몰려서 온다. 1.5초 간격 세 번으로는
     // 같은 차단에 세 번 부딪힐 뿐이라, 3·6·9초로 벌려 네 번 부른다.
     // 검색 화면은 보통 10초 안에 온다. 한 번에 60초씩 기다리면 막힌 호출 하나가 화면을
@@ -3041,7 +3052,7 @@ async function handleCron(req: VercelRequest, res: VercelResponse) {
     const cacheKey = keyOf(kw);
     const cachedAt = ageMap.get(cacheKey);
     if (cachedAt && Date.now() - cachedAt < 20 * 3600 * 1000) continue; // 오늘 이미 수집됨
-    const url = `https://www.coupang.com/np/search?q=${encodeURIComponent(kw)}&channel=user&sorter=scoreDesc&listSize=60`;
+    const url = coupangSearchUrl(kw);
     const result = await fetchViaUnlocker(url, 1, 20000, { userId: null, feature: "sourcing-cron" });
     if (!result.ok) { results.push(`${kw}: 실패`); continue; }
     const p = parseCoupangSearch(result.html!);
