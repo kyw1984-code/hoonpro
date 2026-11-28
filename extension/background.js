@@ -178,7 +178,9 @@ chrome.runtime.onConnect.addListener(port => {
     const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
     const keyword = String(msg.keyword || '').trim().slice(0, 100);
     if (!keyword) return send({ kind: 'error', message: '검색어가 없습니다.', reason: 'nokeyword' });
-    const url = SHOP + '/np/search?q=' + encodeURIComponent(keyword) + '&channel=user&sorter=scoreDesc&listSize=60';
+    // 사람이 검색창에 쳤을 때 열리는 주소 그대로. 정렬·개수(&sorter=…&listSize=60)를 붙인 주소는
+    // 쿠팡이 403으로 거절했다 — 서버 수집에서 같은 시각 이 모양만 통하는 것을 확인했다.
+    const url = SHOP + '/np/search?component=&q=' + encodeURIComponent(keyword) + '&channel=user';
     // 왜 못 읽었는지 짧게 남긴다 (상태·길이만, 화면 내용은 남기지 않는다) — 고칠 수 있게
     const why = [];
     try {
