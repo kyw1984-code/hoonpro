@@ -65,7 +65,7 @@ export function CategoryMix({ current, refreshKey }: { current: string[]; refres
         <div className="border-t border-line px-4 py-3">
           {groups.length === 0 ? (
             <p className="text-[12.5px] leading-relaxed text-ink-2">
-              아직 카테고리가 확인된 상품이 없습니다. 아래 <b>윙에서 바로 가져오기</b>로 판매 데이터를 가져오면 그 상품의 카테고리가 함께 저장되고, 여기에 카테고리별 비중이 쌓입니다.
+              아직 카테고리가 확인된 상품이 없습니다. 아래 <b>데이터 가져오기</b>로 판매 데이터를 가져오면 그 상품의 카테고리가 함께 저장되고, 여기에 카테고리별 비중이 쌓입니다.
             </p>
           ) : (
             <>

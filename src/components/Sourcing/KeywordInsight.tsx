@@ -68,7 +68,8 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
   const totalPv = known.reduce((a, p) => a + (stats[p.productId].pv28 || 0), 0);
   const totalSales = known.reduce((a, p) => a + (stats[p.productId].sales28 || 0), 0);
   const totalRevenue = known.reduce((a, p) => a + (stats[p.productId].sales28 || 0) * p.productPrice, 0);
-  const mix = salesTypeMix(products, p => stats[p.productId]?.sales28);
+  // 판매 데이터를 받은 뒤에만 비중을 보여준다 (소싱AI 위쪽 카드와 같은 기준)
+  const mix = known.length * 2 >= products.length ? salesTypeMix(products, p => stats[p.productId]?.sales28) : null;
   const topKeywords = useMemo(() => [...keywords].sort((a, b) => b.monthlyVolume - a.monthlyVolume).slice(0, 30), [keywords]);
 
   const stat = (label: string, v: string, sub?: string) => (
@@ -110,6 +111,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
                 </p>
               ))}
               {mix && <p className="text-[10.5px] text-ink-3">{mix.basis === 'sales' ? '판매량 기준' : '상품 수 기준'}</p>}
+              {!mix && <p className="max-w-[190px] text-ink-3">위 [데이터 가져오기]를 누르면 표시됩니다.</p>}
             </div>
           </div>
         </div>
