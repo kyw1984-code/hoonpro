@@ -176,3 +176,11 @@ export function runWingInsightViaExtension(onProgress: (step: string) => void): 
     window.postMessage({ hoonproExt: true, type: 'wing-insight', requestId }, window.location.origin);
   });
 }
+
+/**
+ * 쿠팡(www.coupang.com) 화면을 확장프로그램으로 읽게 하는 최소 버전.
+ * 1.2.0~1.3.2는 화면 없이 바로 부르는 요청을 먼저 보냈고, 쿠팡이 그걸 늘 거절했다.
+ * 거절이 쌓여 사용자의 인터넷 주소가 쿠팡에서 통째로 막힌 일이 있었다. 그 버전들에는
+ * 쿠팡 수집을 아예 맡기지 않는다 — 스토어에 옛 버전이 승인돼 깔리더라도 요청이 나가지 않는다.
+ */
+export const EXT_COUPANG_MIN = '1.3.3';
