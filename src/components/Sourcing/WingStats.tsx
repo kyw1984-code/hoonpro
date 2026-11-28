@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, BookmarkPlus, Check, Copy, Download, LayoutGrid, List, Loader2, Zap } from 'lucide-react';
-import { runWingStatsViaExtension, waitForExtension } from '../../lib/hoonproExt';
+import { EXT_STORE_URL, runWingStatsViaExtension, waitForExtension } from '../../lib/hoonproExt';
 import { getToken } from '../../lib/auth';
 import { buildWingStatsBookmarklet, conversionRate, itemIdFromUrl, WING_MAX_ITEMS, WING_WANTED_KEY } from '../../lib/wingStats';
 
@@ -155,14 +155,13 @@ export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }
             <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">
               설치해 두면 즐겨찾기 없이 이 줄의 [윙에서 바로 가져오기] 버튼 하나로 끝납니다. 윙에 로그인만 돼 있으면 윙 화면을 열 필요도 없습니다.
             </p>
-            <a href="/hoonpro-extension.zip" download className="mt-2 inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-accent-hover">
-              <Download className="h-3.5 w-3.5" />확장 프로그램 내려받기
+            <a href={EXT_STORE_URL} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-accent-hover">
+              <Download className="h-3.5 w-3.5" />크롬 웹스토어에서 설치
             </a>
             <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-[11px] leading-relaxed text-ink-3">
-              <li>내려받은 zip 파일의 압축을 풉니다.</li>
-              <li>크롬 주소창에 <b className="text-ink-2">chrome://extensions</b> 를 입력하고, 오른쪽 위 <b className="text-ink-2">개발자 모드</b>를 켭니다.</li>
-              <li><b className="text-ink-2">압축해제된 확장 프로그램을 로드합니다</b>를 눌러 압축을 푼 폴더를 고릅니다.</li>
-              <li>이 화면을 새로고침하면 [윙에서 바로 가져오기] 버튼이 나타납니다.</li>
+              <li>크롬 웹스토어에서 <b className="text-ink-2">Chrome에 추가</b>를 누릅니다.</li>
+              <li>같은 크롬에서 <b className="text-ink-2">쿠팡윙</b>(wing.coupang.com)에 로그인합니다.</li>
+              <li>이 화면을 새로고침하면 [윙에서 바로 가져오기] 버튼이 나타납니다. 화면 위 표시등이 초록이면 준비된 것입니다.</li>
             </ol>
           </div>
           <p className="mb-1 text-[11.5px] font-semibold text-ink-2">또는 즐겨찾기로</p>

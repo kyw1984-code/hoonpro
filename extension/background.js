@@ -101,3 +101,27 @@ chrome.runtime.onConnect.addListener(port => {
     }
   });
 });
+
+// ── 로그인 상태 (화면 위 표시등용) ──
+// 첫 화면을 열어 보고 로그인 화면으로 돌려보내는지로 가린다. 로그인 화면은 다른
+// 주소(xauth 등)라 요청이 실패하거나 주소가 바뀐다. 자주 묻지 않게 30초 동안 기억한다.
+async function loggedIn(base) {
+  try {
+    const res = await fetch(base + '/', { credentials: 'include', redirect: 'follow', cache: 'no-store' });
+    if (!res.ok) return false;
+    const u = new URL(res.url);
+    return u.origin === base && !/login|signin|sso|auth/i.test(u.pathname);
+  } catch { return false; }
+}
+let statusCache = { at: 0, value: null };
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.type !== 'status') return;
+  (async () => {
+    if (!statusCache.value || Date.now() - statusCache.at > 30000) {
+      const [wing, ads] = await Promise.all([loggedIn(WING), loggedIn(ADS)]);
+      statusCache = { at: Date.now(), value: { wing, ads } };
+    }
+    sendResponse(statusCache.value);
+  })();
+  return true; // 비동기로 답한다
+});
