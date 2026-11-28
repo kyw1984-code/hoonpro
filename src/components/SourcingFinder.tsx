@@ -435,19 +435,24 @@ export function SourcingFinder() {
       if (volume > 0) params.set('volume', String(volume));
       // 확장프로그램(1.2.0+)이 있으면 내 크롬으로 쿠팡 검색 화면을 읽어 보낸다 — 빠르고 차단이 거의 없다.
       // 서버에 최근 결과가 있으면 그걸 쓰고, 확장이 못 읽으면 예전처럼 서버가 수집한다.
-      const url = `/api/sourcing?${params.toString()}`;
+      let url = `/api/sourcing?${params.toString()}`;
       let res: Response | null = null;
       let data: any = null;
       if (versionAtLeast(extensionVersion(), '1.2.0')) {
         res = await fetch(`${url}&browser=1`, { headers: authHeaders() });
         data = await readJson(res);
         if (res.ok && data?.needHtml) {
-          const html = await runCoupangSearchViaExtension(kw);
+          const got = await runCoupangSearchViaExtension(kw);
           res = null;
-          if (html && html.length <= 4_000_000) {
-            res = await fetch(url, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+          // 서버가 받는 한도(4.5MB)를 넘지 않게 보낼 크기를 미리 잰다
+          const body = got.html ? JSON.stringify({ html: got.html }) : '';
+          if (body && new Blob([body]).size <= 4_200_000) {
+            res = await fetch(url, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body });
             data = await readJson(res);
+            if (res.status === 413) res = null; // 너무 커서 거절됨 → 서버 수집으로
           }
+          // 못 읽은 까닭을 서버에 남긴다 (짧은 상태 기록뿐) — 다음 수집에서 고칠 수 있게
+          if (!res) url = `${url}&ext=${encodeURIComponent(`${extensionVersion()}:${got.html ? 'big=' + got.html.length : got.reason}`.slice(0, 160))}`;
         }
       }
       if (!res) {
