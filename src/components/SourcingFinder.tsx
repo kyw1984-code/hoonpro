@@ -1200,14 +1200,14 @@ export function SourcingFinder() {
                       </div>
                       {typeMix && (
                         <div className="bg-paper-2 rounded-card p-4 border border-line">
-                          <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-2 mb-2">자연 · 광고 판매 비중 (추정)</p>
+                          <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-2 mb-2">검색 · 광고 판매 비중 (추정)</p>
                           <div className="flex h-2.5 w-full rounded-full overflow-hidden bg-line mb-2">
                             {(['organic', 'mixed', 'ad'] as SalesType[]).map(t => (
                               <div key={t} style={{ width: `${typeMix.share[t]}%` }} className={`h-full ${SALES_TYPE[t].bar}`} />
                             ))}
                           </div>
                           <div className="flex justify-between text-[10px] font-semibold">
-                            <span className="text-positive">자연 {typeMix.share.organic}%</span>
+                            <span className="text-positive">검색 {typeMix.share.organic}%</span>
                             <span className="text-caution">혼합 {typeMix.share.mixed}%</span>
                             <span className="text-critical">광고 의존 {typeMix.share.ad}%</span>
                           </div>
@@ -1392,7 +1392,7 @@ export function SourcingFinder() {
                             </div>
                             <div className="absolute top-3 left-3 px-2 py-1 bg-ink/70 text-paper text-[10px] font-semibold rounded-control backdrop-blur-sm">
                               {product.isAd
-                                ? <>광고 {product.rank}위{product.organicRank ? <span className="ml-1 font-medium text-ink-2">· 자연 {product.organicRank}위</span> : null}</>
+                                ? <>광고 {product.rank}위{product.organicRank ? <span className="ml-1 font-medium text-ink-2">· 검색 {product.organicRank}위</span> : null}</>
                                 : <>노출 {product.rank}위</>}
                             </div>
                           </a>

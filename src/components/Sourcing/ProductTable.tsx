@@ -119,7 +119,7 @@ export function ProductTable<T extends Row>({
                   <a href={p.productUrl} target="_blank" rel="noopener noreferrer" title={p.productName} className="line-clamp-2 font-medium leading-snug text-ink hover:text-accent">
                     {p.productName}
                   </a>
-                  <p className="mt-0.5 text-[10.5px] text-ink-3">{p.isAd ? `광고 ${p.rank}위${p.organicRank ? ` · 자연 ${p.organicRank}위` : ''}` : `노출 ${p.rank}위`} · 기회지수 {p.calculated.opportunityScore}</p>
+                  <p className="mt-0.5 text-[10.5px] text-ink-3">{p.isAd ? `광고 ${p.rank}위${p.organicRank ? ` · 검색 ${p.organicRank}위` : ''}` : `노출 ${p.rank}위`} · 기회지수 {p.calculated.opportunityScore}</p>
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-ink">{p.productPrice.toLocaleString()}원</td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-ink-2">

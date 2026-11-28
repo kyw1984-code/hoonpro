@@ -18,12 +18,12 @@ export function salesTypeOf(p: { isAd: boolean; organicRank?: number | null }): 
 }
 
 export const SALES_TYPE: Record<SalesType, { label: string; cls: string; bar: string; hint: string; order: number }> = {
-  organic: { label: '자연 판매형', cls: 'bg-positive-soft text-positive', bar: 'bg-positive', order: 0,
-    hint: '광고 자리 없이 자연 순위로 노출되고 있습니다 (추정)' },
+  organic: { label: '검색 판매형', cls: 'bg-positive-soft text-positive', bar: 'bg-positive', order: 0,
+    hint: '광고 자리 없이 검색 순위로 노출되고 있습니다 (추정)' },
   mixed: { label: '혼합형', cls: 'bg-caution-soft text-caution', bar: 'bg-caution', order: 1,
-    hint: `광고 자리에도 나오고 자연 순위도 ${ORGANIC_VISIBLE_RANK}위 안입니다 (추정)` },
+    hint: `광고 자리에도 나오고 검색 순위도 ${ORGANIC_VISIBLE_RANK}위 안입니다 (추정)` },
   ad: { label: '광고 의존형', cls: 'bg-critical-soft text-critical', bar: 'bg-critical', order: 2,
-    hint: `광고 자리로 노출되고 자연 순위는 ${ORGANIC_VISIBLE_RANK}위 밖이거나 없습니다 (추정)` },
+    hint: `광고 자리로 노출되고 검색 순위는 ${ORGANIC_VISIBLE_RANK}위 밖이거나 없습니다 (추정)` },
 };
 
 /**

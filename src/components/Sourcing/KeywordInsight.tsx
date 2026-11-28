@@ -4,7 +4,7 @@
  * 쿠팡 윙의 유료 '카테고리 분석'과 같은 짜임으로, 우리가 가진 데이터만으로 만든다.
  *   · 쿠팡 순위 (광고·자연)          ← 쿠팡 검색 결과
  *   · 클릭·판매량·전환율·매출 (28일)   ← 윙 판매 데이터 (판매자가 가져온 것)
- *   · 자연·광고 비중                  ← 노출 자리로 가른 추정
+ *   · 검색·광고 비중                  ← 노출 자리로 가른 추정
  *   · 검색량                         ← 네이버 월간 검색량
  * 쿠팡의 '검색어 노출 수'와 '클릭률'은 유료 데이터에만 있어 여기에 없다.
  */
@@ -23,8 +23,8 @@ interface Kw { keyword: string; monthlyVolume: number; monthlyClicks: number; co
 type SortKey = 'revenue' | 'pv' | 'sales' | 'cvr' | 'rank';
 
 const SORTS: { key: SortKey; label: string }[] = [
-  { key: 'revenue', label: '매출 (원)' }, { key: 'pv', label: '클릭' }, { key: 'sales', label: '판매량' },
-  { key: 'cvr', label: '전환율' }, { key: 'rank', label: '쿠팡 순위' },
+  { key: 'rank', label: '쿠팡 순위' }, { key: 'revenue', label: '매출 (원)' }, { key: 'pv', label: '클릭' }, { key: 'sales', label: '판매량' },
+  { key: 'cvr', label: '전환율' },
 ];
 const TYPES: SalesType[] = ['organic', 'mixed', 'ad'];
 const TYPE_COLOR: Record<SalesType, string> = { organic: 'var(--color-positive)', mixed: 'var(--color-caution)', ad: 'var(--color-critical)' };
@@ -45,7 +45,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
   onCalc: (p: T) => void; onReview: (p: T) => void; onKeyword: (k: string) => void;
 }) {
   const [tab, setTab] = useState<'products' | 'keywords'>('products');
-  const [sort, setSort] = useState<SortKey>('revenue');
+  const [sort, setSort] = useState<SortKey>('rank');
   const [page, setPage] = useState(10);
 
   const value = (p: T, key: SortKey): number | null => {
@@ -102,7 +102,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
           <div className="col-span-2 flex items-center gap-3 border-t border-line bg-accent-soft/60 px-4 py-3 sm:col-span-1 sm:border-t-0">
             {mix && <Donut share={mix.share} />}
             <div className="text-[11.5px] leading-relaxed">
-              <p className="mb-0.5 font-semibold text-ink">자연 · 광고 비중 <span className="font-normal text-ink-3">(추정)</span></p>
+              <p className="mb-0.5 font-semibold text-ink">검색 · 광고 비중 <span className="font-normal text-ink-3">(추정)</span></p>
               {mix && TYPES.map(t => (
                 <p key={t} className="whitespace-nowrap text-ink-2">
                   <i className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: TYPE_COLOR[t] }} />
@@ -137,7 +137,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
             </select>
           </div>
           <ol className="space-y-2">
-            {sorted.slice(0, page).map((p, i) => {
+            {sorted.slice(0, page).map(p => {
               const s = stats[p.productId];
               const cvr = s ? conversionRate(s.pv28, s.sales28) : null;
               const st = SALES_TYPE[salesTypeOf(p)];
@@ -146,12 +146,12 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="relative shrink-0">
                       <img src={p.productImage} alt="" loading="lazy" className="h-16 w-16 rounded-control border border-line bg-white object-cover" />
-                      <span className="absolute -left-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded bg-accent px-1 text-[11px] font-bold text-white">{i + 1}</span>
+                      <span className="absolute -left-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded bg-accent px-1 text-[11px] font-bold text-white" title="쿠팡 검색 화면에서의 실제 순위 (광고 포함)">{p.rank}</span>
                     </a>
                     <div className="min-w-0">
                       <a href={p.productUrl} target="_blank" rel="noopener noreferrer" title={p.productName} className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-ink hover:text-accent">{p.productName}</a>
                       <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-3">
-                        <span>{p.isAd ? `광고 ${p.rank}위${p.organicRank ? ` · 자연 ${p.organicRank}위` : ''}` : `쿠팡 ${p.rank}위`}</span>
+                        <span>{p.isAd ? `광고 ${p.rank}위${p.organicRank ? ` · 검색 ${p.organicRank}위` : ''}` : `쿠팡 ${p.rank}위`}</span>
                         <span>{DELIVERY_LABEL[p.deliveryType]}</span>
                         {p.reviewCount > 0 && <span className="inline-flex items-center gap-0.5"><Star className="h-3 w-3 fill-current text-caution" />{p.rating} ({p.reviewCount.toLocaleString()})</span>}
                         <span title={st.hint} className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${st.cls}`}>{st.label}</span>
@@ -208,7 +208,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
         </div>
       )}
       <p className="mt-3 text-[11px] leading-relaxed text-ink-3">
-        클릭·판매량·매출은 쿠팡 윙의 최근 28일 값이고, 검색량은 네이버 기준입니다. 자연·광고 비중은 검색 노출 자리로 가른 추정입니다. 쿠팡의 검색어 노출 수와 클릭률은 유료 데이터라 포함되지 않습니다.
+        클릭·판매량·매출은 쿠팡 윙의 최근 28일 값이고, 검색량은 네이버 기준입니다. 검색·광고 비중은 검색 노출 자리로 가른 추정입니다. 쿠팡의 검색어 노출 수와 클릭률은 유료 데이터라 포함되지 않습니다.
       </p>
     </div>
   );

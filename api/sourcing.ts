@@ -1948,7 +1948,12 @@ function scoreProducts(
   const competitionRate =
     keywordVolume > 0 && totalCount > 0 ? Math.round((totalCount / keywordVolume) * 100) / 100 : null;
 
-  const scored = organic.map(p => {
+  // 목록에는 광고 자리로만 나온 상품도 넣는다. 빼면 "광고로 파는 상품"이 통째로 사라져
+  // 검색·광고 비중이 늘 검색 100%로 나온다. 시장 통계(리뷰·가격·로켓 비중)는 위에서
+  // 광고를 뺀 목록으로 이미 냈으므로 달라지지 않는다.
+  const organicSet = new Set(organic);
+  const listed = [...organic, ...parsed.filter(p => !organicSet.has(p))];
+  const scored = listed.map(p => {
     // 수요 검증: 리뷰 수 로그 스케일 (30개 → 37, 300개 → 62, 3천개 → 87)
     const demandScore = Math.min(100, Math.round(Math.log10(p.reviewCount + 1) * 25));
     // 진입 용이성: 로켓(직매입) 직접경쟁 여부
