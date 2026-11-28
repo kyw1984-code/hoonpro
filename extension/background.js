@@ -135,9 +135,10 @@ const looksLikeSearch = html => typeof html === 'string' && html.length >= 20000
 // 쿠팡 화면을 잠깐 여는 자리. 뒤에 숨은 탭으로 열면 크롬이 그 탭의 동작을 늦춰서, 쿠팡이
 // 처음에 내보내는 확인 화면(몇 초 뒤 스스로 넘어간다)이 제때 넘어가지 못한다 — 실제로
 // 3.6KB짜리 확인 화면만 읽혔다. 그래서 작은 별도 창으로 연다 (앞으로 나서지는 않는다).
-async function openAside(url) {
+async function openAside(url, front) {
   try {
-    const win = await chrome.windows.create({ url, type: 'popup', focused: false, width: 520, height: 700 });
+    // front: 화면에 실제로 보이게 연다. 가려진 창은 크롬이 숨은 것으로 쳐서, 쿠팡이 상품 목록을 그리지 않는다
+    const win = await chrome.windows.create({ url, type: 'popup', focused: Boolean(front), width: 560, height: 760 });
     const tab = win.tabs && win.tabs[0];
     if (tab) return { tabId: tab.id, close: async () => { try { await chrome.windows.remove(win.id); } catch { /* 이미 닫혔다 */ } } };
   } catch { /* 창을 못 열면 탭으로 */ }
@@ -150,19 +151,28 @@ const waitLoaded = (tabId, ms) => new Promise(resolve => {
   setTimeout(() => { chrome.tabs.onUpdated.removeListener(done); resolve(); }, ms);
 });
 
-async function searchInTab(url, why) {
-  const aside = await openAside(url);
+async function searchInTab(url, why, backWindowId) {
+  const aside = await openAside(url, true);
   try {
     await waitLoaded(aside.tabId, 12000);
     // 확인 화면이 넘어가고 상품 목록이 그려질 때까지 여러 번 다시 읽는다 (최대 약 20초)
     let last = 'empty';
     for (let i = 0; i < 16; i++) {
       try {
-        const [res] = await chrome.scripting.executeScript({ target: { tabId: aside.tabId }, func: () => ({ html: document.documentElement.outerHTML, title: document.title }) });
+        const [res] = await chrome.scripting.executeScript({ target: { tabId: aside.tabId }, func: () => {
+          // 아래로 조금 굴려 늦게 그려지는 목록을 깨운다
+          try { window.scrollTo(0, 600); } catch (e) { /* 무시 */ }
+          return {
+            html: document.documentElement.outerHTML, title: document.title,
+            // 못 읽었을 때 무슨 화면인지 가리기 위한 짧은 단서 (공개 화면의 첫 글 80자와 개수뿐)
+            text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim().slice(0, 80),
+            links: document.querySelectorAll('a[href*="/products/"]').length, frames: document.querySelectorAll('iframe').length,
+          };
+        } });
         const r = res && res.result;
         if (r && looksLikeSearch(r.html)) return r.html;
         // 화면 제목만 남긴다 — 확인 화면인지 거절 화면인지 가리려고 (내용은 남기지 않는다)
-        last = 'len=' + (r && typeof r.html === 'string' ? r.html.length : 'none') + ' title=' + String((r && r.title) || '').slice(0, 30);
+        last = 'len=' + (r && typeof r.html === 'string' ? r.html.length : 'none') + ' title=' + String((r && r.title) || '').slice(0, 20) + ' a=' + (r ? r.links : '') + ' f=' + (r ? r.frames : '') + ' text=' + String((r && r.text) || '');
       } catch (e) { last = 'script:' + String((e && e.message) || e).slice(0, 60); }
       await new Promise(r => setTimeout(r, 1200));
     }
@@ -171,6 +181,8 @@ async function searchInTab(url, why) {
     return null;
   } finally {
     await aside.close();
+    // 쇼크트리 창을 다시 앞으로
+    if (backWindowId != null) { try { await chrome.windows.update(backWindowId, { focused: true }); } catch { /* 창이 없으면 둔다 */ } }
   }
 }
 
@@ -195,7 +207,7 @@ chrome.runtime.onConnect.addListener(port => {
       } catch (e) { why.push('direct:' + (e && e.name === 'AbortError' ? 'timeout' : 'fail')); }
       finally { clearTimeout(timer); }
       let mode = 'direct';
-      if (!html) { mode = 'tab'; html = await searchInTab(url, why); }
+      if (!html) { mode = 'tab'; html = await searchInTab(url, why, port.sender && port.sender.tab ? port.sender.tab.windowId : null); }
       if (!html) return send({ kind: 'error', message: '쿠팡 검색 화면을 읽지 못했습니다.', reason: why.join(',') });
       send({ kind: 'done', html, mode, reason: why.join(',') });
     } catch (e) {

@@ -419,7 +419,7 @@ export function SourcingFinder() {
             res = await fetch(url, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: got.pages }) });
             data = await safeJson(res);
           } else {
-            url = `${url}&ext=${encodeURIComponent(`${extensionVersion()}:${got.reason}`.slice(0, 160))}`;
+            url = `${url}&ext=${encodeURIComponent(`${extensionVersion()}:${got.reason}`.slice(0, 300))}`;
           }
         }
       }

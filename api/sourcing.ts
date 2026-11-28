@@ -2125,7 +2125,7 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
   const browserHtml = req.method === "POST" && typeof req.body?.html === "string"
     && req.body.html.length >= 20000 && req.body.html.length <= 4_000_000 ? (req.body.html as string) : null;
   const browserProbe = req.query.browser === "1";
-  if (typeof req.query.ext === "string" && req.query.ext) console.warn("[소싱] 확장프로그램 수집 실패 → 서버 수집", { keyword, ext: req.query.ext.slice(0, 160) });
+  if (typeof req.query.ext === "string" && req.query.ext) console.warn("[소싱] 확장프로그램 수집 실패 → 서버 수집", { keyword, ext: req.query.ext.slice(0, 300) });
   if (!BRIGHTDATA_API_TOKEN && !browserHtml && !browserProbe) {
     return res.status(500).json({
       error:
