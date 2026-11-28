@@ -58,19 +58,36 @@ async function hoonproWingSearchAll(items, base, xsrf, progressKey) {
         if (typeof n === 'string' && n.trim()) return n.trim().slice(0, 300);
       }
     }
-    // 알려진 이름에 없으면 이름에 category가 든 항목을 전부 살핀다 (ID·코드 숫자는 건너뛴다)
+    // 알려진 이름에 없으면 이름에 category가 든 항목을 전부, 안쪽까지 살핀다 (displayCategoryInfo처럼
+    // 객체·배열 안에 경로가 든 경우). '>'가 든 경로를 가장 먼저, 없으면 이름들을 이어 붙인다.
+    var texts = function (node, out, depth) {
+      if (node == null || depth > 4) return;
+      if (typeof node === 'string') { var t = node.trim(); if (t && !/^[\d\s,._-]+$/.test(t) && t.length <= 200) out.push(t); return; }
+      if (Array.isArray(node)) { for (var a = 0; a < node.length; a++) texts(node[a], out, depth + 1); return; }
+      if (typeof node === 'object') { for (var kk in node) { if (!/id$|code$|url|image/i.test(kk)) texts(node[kk], out, depth + 1); } }
+    };
     var best;
     for (var k in h) {
       if (!/categor/i.test(k)) continue;
-      var c = h[k], s;
-      if (typeof c === 'string') s = c.trim();
-      else if (Array.isArray(c)) s = c.map(function (x) { return typeof x === 'string' ? x : (x && (x.name || x.categoryName || x.displayName)) || ''; }).filter(Boolean).join('>');
-      else if (c && typeof c === 'object') s = c.path || c.fullName || c.name || c.categoryName || '';
-      if (typeof s === 'string' && s && !/^[\d\s,._-]+$/.test(s) && (!best || s.length > best.length)) best = s;
+      var found = []; texts(h[k], found, 0);
+      if (!found.length) continue;
+      var paths = found.filter(function (t) { return t.indexOf('>') >= 0; }).sort(function (x, y) { return y.length - x.length; });
+      var s = paths.length ? paths[0] : found.filter(function (t, ix) { return found.indexOf(t) === ix; }).join('>');
+      if (s && (!best || s.length > best.length)) best = s;
     }
     return best ? best.slice(0, 300) : undefined;
   };
 
+  // 카테고리를 못 읽었을 때 그 항목의 생김새(이름과 자료형만, 값은 빼고)를 남겨 고칠 수 있게 한다
+  var shapeOf = function (v) {
+    var d = function (n, depth) {
+      if (n == null) return 'null';
+      if (Array.isArray(n)) return '[' + (n.length ? d(n[0], depth + 1) : '') + ']';
+      if (typeof n === 'object') { if (depth > 2) return '{}'; return '{' + Object.keys(n).slice(0, 12).map(function (k) { return k + ':' + d(n[k], depth + 1); }).join(',') + '}'; }
+      return typeof n;
+    };
+    return ['displayCategoryInfo=' + d(v, 0).slice(0, 300)];
+  };
   var out = [], miss = 0;
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
@@ -94,8 +111,10 @@ async function hoonproWingSearchAll(items, base, xsrf, progressKey) {
         vendorItemId: hit.vendorItemId != null ? String(hit.vendorItemId) : undefined,
         pv28: num(hit.pvLast28Day), sales28: num(hit.salesLast28d), salePrice: num(hit.salePrice),
         category: pickCategory(hit),
+        // 윙이 알려주는 '광고 집행 중' 표시 — 검색·광고 비중을 노출 자리 추정보다 정확히 가르는 데 쓴다
+        sponsored: typeof hit.sponsored === 'boolean' ? hit.sponsored : (hit.sponsored == null ? undefined : Boolean(hit.sponsored)),
         // 카테고리를 못 찾은 첫 줄만 응답 항목 이름을 함께 보낸다 (값은 보내지 않는다)
-        keys: !pickCategory(hit) && out.length === 0 ? Object.keys(hit).slice(0, 60) : undefined,
+        keys: !pickCategory(hit) && out.length === 0 ? Object.keys(hit).slice(0, 60).concat(shapeOf(hit.displayCategoryInfo)) : undefined,
       });
     } else miss++;
     await sleep(1200 + Math.floor(Math.random() * 800));
