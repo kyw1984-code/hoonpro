@@ -4,9 +4,10 @@
  * 값은 판매자가 윙에서 즐겨찾기를 눌러 가져온다(src/lib/wingStats.ts). 한 번 가져온
  * 상품은 모두가 함께 쓰므로, 누군가 이미 조회한 상품은 누르지 않아도 보인다.
  */
+import { ExtInstallButton } from '../ExtInstallGuide';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, BookmarkPlus, Check, Copy, Download, LayoutGrid, Trophy, List, Loader2, Zap } from 'lucide-react';
-import { EXT_INSTALL_LABEL, EXT_INSTALL_LINK, EXT_INSTALL_STEPS, EXT_INSTALL_URL, runWingStatsViaExtension, waitForExtension } from '../../lib/hoonproExt';
+import { runWingStatsViaExtension, waitForExtension } from '../../lib/hoonproExt';
 import { getToken } from '../../lib/auth';
 import { buildWingStatsBookmarklet, conversionRate, itemIdFromUrl, WING_MAX_ITEMS, WING_WANTED_KEY } from '../../lib/wingStats';
 
@@ -159,12 +160,9 @@ export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }
             <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">
               설치해 두면 즐겨찾기 없이 이 줄의 [데이터 가져오기] 버튼 하나로 끝납니다. 윙에 로그인만 돼 있으면 윙 화면을 열 필요도 없습니다.
             </p>
-            <a href={EXT_INSTALL_URL} {...EXT_INSTALL_LINK} className="mt-2 inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-accent-hover">
-              <Download className="h-3.5 w-3.5" />{EXT_INSTALL_LABEL}
-            </a>
-            <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-[11px] leading-relaxed text-ink-3">
-              {EXT_INSTALL_STEPS.map((step, i) => <li key={i}>{step}</li>)}
-            </ol>
+            <ExtInstallButton className="mt-2 inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-accent-hover">
+              <Download className="h-3.5 w-3.5" />설치 방법 보기
+            </ExtInstallButton>
           </div>
           <p className="mb-1 text-[11.5px] font-semibold text-ink-2">또는 즐겨찾기로</p>
           <ol className="mt-2.5 list-decimal space-y-1 pl-5 text-[11.5px] leading-relaxed text-ink-3">

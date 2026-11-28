@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { ExtStatus } from './components/ExtStatus';
+import { ExtInstallGuideHost } from './components/ExtInstallGuide';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
 import { SourcingFinder } from './components/SourcingFinder';
 import { RankTracker } from './components/RankTracker';
@@ -506,6 +507,7 @@ export default function App() {
               )}
               {/* 확장프로그램 · 쿠팡윙 · 광고센터 연결 표시등 */}
               <ExtStatus />
+              <ExtInstallGuideHost />
               {/* 공지사항 — 업데이트·점검 안내. 사용 방법 왼쪽, 늘 같은 자리 */}
               <Notices compact className="sm:hidden" />
               <Notices className="hidden sm:flex" />
