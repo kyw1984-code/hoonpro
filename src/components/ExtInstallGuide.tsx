@@ -17,9 +17,11 @@ import { ADS_URL, EXT_FILE_VERSION, EXT_INSTALL_URL, EXT_STORE_URL, EXT_VIA_STOR
 const OPEN_EVENT = 'hoonpro-ext-install-open';
 const EXT_PAGE = 'chrome://extensions';
 
-/** 설치 버튼. 스토어 설치면 스토어로 가는 링크, 파일 설치면 안내 창을 연다 */
+/**
+ * 설치 버튼 — 설치 안내 창을 연다. 스토어 설치여도 창을 거친다: [Chrome에 추가]만 누르고 끝내면
+ * 쿠팡·윙에 로그인하고 새로고침해야 한다는 것을 모른 채 "안 된다"고 느낀다.
+ */
 export function ExtInstallButton({ className, children }: { className?: string; children: ReactNode }) {
-  if (EXT_VIA_STORE) return <a href={EXT_STORE_URL} target="_blank" rel="noopener noreferrer" className={className}>{children}</a>;
   return <button type="button" className={className} onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}>{children}</button>;
 }
 
@@ -80,12 +82,28 @@ export function ExtInstallGuideHost() {
           <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
             <div>
               <h2 className="text-[16px] font-bold text-ink">쇼크트리AI 확장프로그램 설치</h2>
-              <p className="mt-0.5 text-[12px] text-ink-3">처음 한 번만 하면 됩니다 · 2분 정도 걸립니다 · 크롬(PC)에서만 됩니다</p>
+              <p className="mt-0.5 text-[12px] text-ink-3">처음 한 번만 하면 됩니다 · {EXT_VIA_STORE ? '1분' : '2분'} 정도 걸립니다 · 크롬(PC)에서만 됩니다</p>
             </div>
             <button type="button" onClick={() => setOpen(false)} aria-label="닫기" className="rounded-control p-1.5 text-ink-3 hover:bg-paper-2 hover:text-ink"><X className="h-4 w-4" /></button>
           </div>
 
           <ol className="space-y-5 px-5 py-5">
+            {EXT_VIA_STORE ? (
+              <Step n={1} title="크롬 웹스토어에서 [Chrome에 추가]를 누릅니다">
+                <a href={EXT_STORE_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-control bg-accent px-4 py-2.5 text-[13px] font-bold text-white hover:bg-accent-hover">
+                  <Download className="h-4 w-4" />크롬 웹스토어 열기
+                </a>
+                <div className="mt-3">
+                  <Browser address="chromewebstore.google.com › 쇼크트리AI">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[13px] font-semibold text-slate-800">쇼크트리AI</span>
+                      <Here><span className="rounded-full bg-blue-600 px-3 py-1.5 font-medium text-white">Chrome에 추가</span></Here>
+                    </div>
+                  </Browser>
+                </div>
+                <p className={`mt-2 ${hint}`}>새 탭으로 스토어가 열립니다. 오른쪽 위 파란 <b className="text-ink">[Chrome에 추가]</b>를 누르고, 확인 창에서 <b className="text-ink">[확장 프로그램 추가]</b>를 누르면 설치가 끝납니다. 설치한 뒤 이 탭으로 돌아오세요.</p>
+              </Step>
+            ) : (<>
             <Step n={1} title="파일을 내려받습니다">
               <a href={EXT_INSTALL_URL} download className="inline-flex items-center gap-2 rounded-control bg-accent px-4 py-2.5 text-[13px] font-bold text-white hover:bg-accent-hover">
                 <Download className="h-4 w-4" />확장프로그램 파일 받기
@@ -140,7 +158,9 @@ export function ExtInstallGuideHost() {
               <p className={`mt-2 ${hint}`}>폴더를 고르는 창이 뜨면 2번에서 생긴 <b className="text-ink">hoonpro-extension</b> 폴더를 한 번 눌러 고르고 <b className="text-ink">[폴더 선택]</b>을 누르세요. 목록에 <b className="text-ink">쇼크트리AI</b>가 보이면 설치된 것입니다.</p>
             </Step>
 
-            <Step n={6} title="쿠팡 · 쿠팡윙 · 광고센터를 열어 두고, 이 화면을 새로고침합니다">
+            </>)}
+
+            <Step n={EXT_VIA_STORE ? 2 : 6} title="쿠팡 · 쿠팡윙 · 광고센터를 열어 두고, 이 화면을 새로고침합니다">
               <div className="flex flex-wrap items-center gap-2">
                 <a href={SHOP_URL} target="_blank" rel="noopener noreferrer" className="rounded-control border border-line px-3 py-2 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">쿠팡 열기</a>
                 <a href={WING_URL} target="_blank" rel="noopener noreferrer" className="rounded-control border border-line px-3 py-2 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">쿠팡윙 열기</a>
@@ -162,11 +182,19 @@ export function ExtInstallGuideHost() {
             </Step>
           </ol>
 
+          {EXT_VIA_STORE ? (
+            <div className="rounded-b-panel border-t border-line bg-paper-2 px-5 py-3">
+              <p className="text-[11.5px] leading-relaxed text-ink-3">
+                예전에 파일(zip)로 설치하셨다면 <b className="text-ink-2">{EXT_PAGE}</b> 화면에서 그 확장프로그램을 <b className="text-ink-2">삭제</b>한 뒤 스토어에서 다시 설치해 주세요. 스토어로 설치하면 새 버전이 자동으로 반영됩니다. 1688 찾기를 쓰려면 같은 크롬에서 1688(www.1688.com)에도 로그인해 두세요.
+              </p>
+            </div>
+          ) : (
           <div className="rounded-b-panel border-t border-line bg-paper-2 px-5 py-3">
-            <p className="text-[11.5px] leading-relaxed text-ink-3">
-              크롬을 켤 때 "개발자 모드 확장 프로그램 사용 중지" 안내가 뜨면 <b className="text-ink-2">닫기(✕)</b>만 누르세요. [사용 중지]를 누르면 확장프로그램이 꺼집니다. 크롬 웹스토어 버전이 준비되면 이 과정 없이 버튼 하나로 설치됩니다.
-            </p>
-          </div>
+              <p className="text-[11.5px] leading-relaxed text-ink-3">
+                크롬을 켤 때 "개발자 모드 확장 프로그램 사용 중지" 안내가 뜨면 <b className="text-ink-2">닫기(✕)</b>만 누르세요. [사용 중지]를 누르면 확장프로그램이 꺼집니다. 크롬 웹스토어 버전이 준비되면 이 과정 없이 버튼 하나로 설치됩니다.
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </ModalPortal>

@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { coupangApi } from '../lib/coupang';
-import { EXT_ALI_PROBE_MIN, EXT_INSTALL_URL, extensionVersion, runAliProbeViaExtension, versionAtLeast } from '../lib/hoonproExt';
+import { EXT_ALI_PROBE_MIN, EXT_INSTALL_LABEL, EXT_INSTALL_LINK, EXT_INSTALL_URL, extensionVersion, runAliProbeViaExtension, versionAtLeast } from '../lib/hoonproExt';
 
 export function AliProbe({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -37,7 +37,7 @@ export function AliProbe({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose} aria-label="닫기" className="text-ink-3 hover:text-ink"><X className="h-4 w-4" /></button>
       </div>
       <p className="mt-1 text-[12px] leading-relaxed text-ink-2">[진단 시작]을 누르면 1688이 새 탭으로 열립니다. 그 탭에서 검색창의 카메라 버튼으로 상품 사진을 올려 이미지 검색을 한 번 해 주세요. 그때 1688 화면이 부른 요청의 주소와 항목 이름만 기록합니다 (로그인 정보·사진·상품 내용은 기록하지 않습니다).</p>
-      {!ready && <p className="mt-2 text-[12px] text-caution">확장프로그램 {EXT_ALI_PROBE_MIN} 이상이 필요합니다{ext ? ` (지금 ${ext})` : ' (설치되지 않음)'}. <a href={EXT_INSTALL_URL} download className="underline">최신 파일 내려받기</a></p>}
+      {!ready && <p className="mt-2 text-[12px] text-caution">확장프로그램 {EXT_ALI_PROBE_MIN} 이상이 필요합니다{ext ? ` (지금 ${ext})` : ' (설치되지 않음)'}. <a href={EXT_INSTALL_URL} {...EXT_INSTALL_LINK} className="underline">{EXT_INSTALL_LABEL}</a></p>}
       {step && <p className="mt-2 inline-flex items-center gap-1 text-[12px] text-accent"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {step}</p>}
       {done && <p className="mt-2 text-[12px] text-ink">{done}</p>}
       <button type="button" onClick={() => void run()} disabled={busy || !ready} className="mt-3 rounded-control bg-accent px-4 py-2 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-60">진단 시작</button>

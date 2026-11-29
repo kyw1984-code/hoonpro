@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, Loader2, Search, X } from 'lucide-react';
 import { coupangApi } from '../../lib/coupang';
-import { EXT_ALI_SEARCH_MIN, EXT_INSTALL_URL, aliSearchHold, extensionVersion, runAliImageSearchViaExtension, versionAtLeast, type AliItem } from '../../lib/hoonproExt';
+import { EXT_ALI_SEARCH_MIN, EXT_INSTALL_LABEL, EXT_INSTALL_LINK, EXT_INSTALL_URL, aliSearchHold, extensionVersion, runAliImageSearchViaExtension, versionAtLeast, type AliItem } from '../../lib/hoonproExt';
 
 const EVENT = 'hoonpro-ali-search';
 const RATE_KEY = 'hoonpro_cny_rate';
@@ -106,7 +106,7 @@ export function AliSearchHost({ onPick, pickLabel = '원가로 넣기' }: { onPi
           {!busy && needExt && (
             <div className="py-8 text-center text-sm text-ink-2">
               <p>쇼크트리AI 확장프로그램 {EXT_ALI_SEARCH_MIN} 이상이 필요합니다.</p>
-              <a href={EXT_INSTALL_URL} download className="mt-3 inline-block rounded-control bg-accent px-4 py-2 text-[12px] font-semibold text-white hover:opacity-90">최신 확장프로그램 내려받기</a>
+              <a href={EXT_INSTALL_URL} {...EXT_INSTALL_LINK} className="mt-3 inline-block rounded-control bg-accent px-4 py-2 text-[12px] font-semibold text-white hover:opacity-90">{EXT_INSTALL_LABEL}</a>
             </div>
           )}
           {!busy && note && !needExt && (
