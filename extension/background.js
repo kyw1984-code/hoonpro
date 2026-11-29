@@ -349,9 +349,12 @@ chrome.runtime.onConnect.addListener(port => {
 const ALI_MATCH = ['https://*.1688.com/*'];
 let aliRecs = null;
 let aliItems = null; // 이미지 검색을 맡긴 동안 aliResults.js가 찾은 상품 목록
-chrome.runtime.onMessage.addListener(msg => {
+// 이미지 검색 화면에서 온 목록만 받는다 — 1688 첫 화면의 추천 상품(사진과 관계없는 것)을 결과로 잘못 읽은 적이 있다
+const ALI_SEARCH_PAGE = /image-search|youyuan/i;
+chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.type === 'ali-rec' && aliRecs && aliRecs.length < 120 && msg.rec) aliRecs.push(msg.rec);
-  if (msg && msg.type === 'ali-items' && aliItems && Array.isArray(msg.items) && msg.items.length > aliItems.length) aliItems = msg.items.slice(0, 60);
+  if (msg && msg.type === 'ali-items' && aliItems && Array.isArray(msg.items) && msg.items.length > aliItems.length
+    && sender && sender.tab && ALI_SEARCH_PAGE.test(sender.tab.url || '')) aliItems = msg.items.slice(0, 60);
 });
 async function aliUnregister() {
   try { await chrome.scripting.unregisterContentScripts({ ids: ['hp-ali-probe', 'hp-ali-relay', 'hp-ali-results'] }); } catch { /* 넣은 적이 없다 */ }
@@ -426,6 +429,23 @@ function hoonproAliScrape() {
   return { items: out, at: location.host + location.pathname.slice(0, 40), inputs: document.querySelectorAll('input[type=file]').length };
 }
 
+// 1688 화면 안에서 돈다: 사진(base64)을 1688에 올리고 사진 번호(imageId)를 받는다.
+// 1688 화면이 카메라 버튼으로 사진을 올릴 때 쓰는 것과 같은 창구(화면에 실려 있는 lib.mtop)를 쓴다 — 서명은 그 도구가 붙인다.
+async function hoonproAliPutImage(b64) {
+  var m = window.lib && window.lib.mtop;
+  if (!m || typeof m.request !== 'function') return { id: '', why: 'nomtop' };
+  var keys = function (o) { try { return Object.keys(o || {}).slice(0, 12).join('/'); } catch (e) { return ''; } };
+  try {
+    var r = await m.request({ api: 'mtop.1688.imageService.putImage', v: '1.0', type: 'POST', dataType: 'json', timeout: 20000, data: { imageBase64: b64, appName: 'searchImageUpload', appKey: 'pc_tusou' } });
+    var d = (r && r.data) || {};
+    var id = d.imageId || (d.data && d.data.imageId) || (d.result && d.result.imageId) || '';
+    return { id: String(id || ''), why: id ? '' : 'noid:' + keys(d) + '>' + keys(d.data || d.result) };
+  } catch (e) {
+    var ret = e && e.ret ? String(e.ret).slice(0, 60) : String((e && e.message) || e).slice(0, 60);
+    return { id: '', why: 'err:' + ret };
+  }
+}
+
 // 1688 화면 안에서 돈다: 사진(base64)을 사진 올리기 칸에 넣는다
 async function hoonproAliUpload(b64, mime) {
   var bin = atob(b64), bytes = new Uint8Array(bin.length);
@@ -462,7 +482,9 @@ chrome.runtime.onConnect.addListener(port => {
     let tab = null;
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const finish = async (m, keepTab) => {
-      const diag = (aliRecs || []).slice(0, 60);
+      // 검색 응답의 생김새(jsonp-res)와 화면 주소를 앞에 둔다 — 고칠 때 가장 먼저 볼 것
+      const all = aliRecs || [];
+      const diag = all.filter(r => r.how === 'jsonp-res' || r.how === 'page').concat(all.filter(r => r.how !== 'jsonp-res' && r.how !== 'page')).slice(0, 40);
       aliRecs = null; aliItems = null;
       await aliUnregister();
       if (tab && !keepTab) { try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ } }
@@ -478,7 +500,7 @@ chrome.runtime.onConnect.addListener(port => {
         try { t = await chrome.tabs.get(tab.id); } catch { return 'closed'; }
         if (ALI_BLOCK.test(t.url || '')) return 'blocked';
         if (aliItems && aliItems.length >= 3) { await wait(1500); return aliItems.slice(); }
-        if (t.status !== 'complete') continue;
+        if (t.status !== 'complete' || !ALI_SEARCH_PAGE.test(t.url || '')) continue;
         try {
           const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: hoonproAliScrape });
           last = r && r.result;
@@ -499,7 +521,7 @@ chrome.runtime.onConnect.addListener(port => {
       // 1) 사진 주소를 붙여 연다
       send({ kind: 'progress', step: '1688에서 사진으로 찾는 중…' });
       tab = await chrome.tabs.create({ url: 'https://s.1688.com/youyuan/index.htm?tab=imageSearch&imageAddress=' + encodeURIComponent(imageUrl), active: false });
-      let got = await collect(14000);
+      let got = await collect(7000);
       let mode = 'address';
       // 2) 안 되면 사진을 올린다
       if (got === null && alive) {
@@ -518,13 +540,31 @@ chrome.runtime.onConnect.addListener(port => {
         } catch (e) { why.push('fetchimg:' + String((e && e.message) || e).slice(0, 40)); }
         if (b64) {
           aliItems = [];
-          // 결과 화면에 사진 올리기 칸이 없으면 첫 화면에서 올린다
-          for (const page of ['', 'https://www.1688.com/']) {
-            if (page) { await chrome.tabs.update(tab.id, { url: page }); await waitLoaded(tab.id, 15000); await wait(1500); }
+          // 2-1) 1688에 사진을 올려 사진 번호를 받고, 그 번호로 이미지 검색 화면을 연다
+          let put = { id: '', why: 'err' };
+          try { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: hoonproAliPutImage, args: [b64] }); put = (r && r.result) || put; } catch (e) { put = { id: '', why: 'exec:' + String((e && e.message) || e).slice(0, 40) }; }
+          if (!put.id && /^(exec|nomtop)/.test(put.why)) {
+            // 화면이 제대로 안 열렸다 — 이미지 검색 화면을 다시 열고 한 번 더 올린다
+            why.push('put1=' + put.why);
+            try {
+              await chrome.tabs.update(tab.id, { url: 'https://s.1688.com/youyuan/index.htm?tab=imageSearch' });
+              await waitLoaded(tab.id, 15000); await wait(2500);
+              const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: hoonproAliPutImage, args: [b64] }); put = (r && r.result) || put;
+            } catch (e) { put = { id: '', why: 'exec:' + String((e && e.message) || e).slice(0, 40) }; }
+          }
+          why.push('put=' + (put.id ? 'ok' : put.why));
+          if (/^[\w-]{4,40}$/.test(put.id)) {
+            await chrome.tabs.update(tab.id, { url: 'https://s.1688.com/youyuan/index.htm?tab=imageSearch&imageId=' + encodeURIComponent(put.id) });
+            await wait(1500);
+            got = await collect(20000);
+            if (got === null) why.push('id0');
+          }
+          // 2-2) 그래도 없으면 화면의 사진 올리기 칸에 넣어 본다
+          if (got === null && alive) {
             let up = 'err';
             try { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: hoonproAliUpload, args: [b64, mime] }); up = r && r.result; } catch (e) { up = 'err:' + String((e && e.message) || e).slice(0, 40); }
-            why.push('upload' + (page ? '@home' : '@result') + '=' + up);
-            if (up === 'ok') { got = await collect(22000); if (got !== null) break; }
+            why.push('upload=' + up);
+            if (up === 'ok') got = await collect(18000);
           }
         }
       }

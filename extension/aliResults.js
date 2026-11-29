@@ -36,14 +36,14 @@
       location: String(first(o, /^(city|province|location)$/i, 'string', 0) || '').slice(0, 20)
     };
   };
-  var best = [];
+  var best = [], bestRaw = null;
   var walk = function (n, depth) {
     if (!n || typeof n !== 'object' || depth > 7) return;
     if (Array.isArray(n)) {
       if (n.length >= 3 && n[0] && typeof n[0] === 'object') {
         var items = [];
         for (var i = 0; i < n.length && i < 80; i++) { var it = toItem(n[i]); if (it) items.push(it); }
-        if (items.length >= 3 && items.length > best.length) best = items;
+        if (items.length >= 3 && items.length > best.length) { best = items; bestRaw = n[0]; }
       }
       for (var j = 0; j < n.length && j < 80; j++) walk(n[j], depth + 1);
       return;
@@ -72,7 +72,7 @@
     var before = best.length;
     walk(obj, 0);
     if (best.length > before) window.postMessage({ hpAliItems: true, items: best.slice(0, 60) }, location.origin);
-    try { window.postMessage({ hpAliRec: true, rec: { how: 'jsonp-res', m: '', u: String(api || '').slice(0, 80), q: 'items=' + best.length, s: 0, c: '', b: '', r: shape(obj, 0).slice(0, 2600), at: location.host + location.pathname.slice(0, 40) } }, location.origin); } catch (e) { /* 넘어간다 */ }
+    try { window.postMessage({ hpAliRec: true, rec: { how: 'jsonp-res', m: '', u: String(api || '').slice(0, 80), q: 'items=' + best.length + ',ret=' + String((obj && obj.ret && obj.ret[0]) || '').slice(0, 50) + ',err=' + String((obj && obj.data && (obj.data.errorMessage || obj.data.code)) || '').slice(0, 60), s: 0, c: '', b: '', r: ((before < best.length && bestRaw ? 'ITEM' + shape(bestRaw, 0).slice(0, 1800) + ' ' : '') + 'ALL' + shape(obj, 0)).slice(0, 3000), at: location.host + location.pathname.slice(0, 40) } }, location.origin); } catch (e) { /* 넘어간다 */ }
   };
   // 1688은 검색 결과를 스크립트 태그(JSONP)로 받는다 — 응답이 넘어가는 함수(callback)를 감싸서 읽는다
   var wrapCallback = function (src) {
