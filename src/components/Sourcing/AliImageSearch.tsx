@@ -49,7 +49,7 @@ export function AliSearchHost() {
       setItems(got.items);
       if (got.items.length === 0) setNote(got.message || '1688에서 결과를 읽지 못했습니다.');
       // 1688은 화면을 자주 바꾼다 — 어떻게 읽었는지(값 없이 생김새만) 남겨 못 읽을 때 고친다
-      void coupangApi.extCapture({ kind: `1688-search:${got.items.length}:${got.mode || 'fail'}:${got.reason}`.slice(0, 240), found: got.items.length > 0, ext: ext ?? '', requests: got.items.length > 0 ? got.diag.slice(0, 12) : got.diag }).catch(() => { /* 진단용 */ });
+      void coupangApi.extCapture({ kind: `1688-search:${got.items.length}:${got.mode || 'fail'}:${got.reason}`.slice(0, 240), found: got.items.length > 0, ext: ext ?? '', requests: got.items.length > 0 ? got.diag.slice(0, 10) : got.diag }).catch(() => { /* 진단용 */ });
     } finally {
       setBusy(false); setStep('');
     }
