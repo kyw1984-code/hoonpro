@@ -9,7 +9,9 @@
 // 값을 바꾸는 일은 이 길로 하지 않는다.
 const READ_SITES = { wing: 'https://wing.coupang.com', ads: 'https://advertising.coupang.com' };
 const READ_DENY_ANY = /(logout|signout|delete|remove|destroy|password|passwd|otp|withdraw|terminate|unregister)/i;
-const READ_DENY_POST = /(update|modify|save|create|register|cancel|approve|reject|confirm|submit|upload|change|edit|write|send|reply|answer|pay|charge|refund|bank|suspend|resume|pause|activate|deactivate|enable|disable|toggle|bid|budget|apply|request|insert|add|set|put|patch|login|signin|auth|token)/i;
+// 윙의 조회는 이름에 request·search가 들어간 POST가 많다 (정산 리포트 요청 등) — 그런 낱말은 막지 않는다.
+// 무엇을 읽어도 되는지는 서버 서명이 정하고, 여기서는 고치는 것이 분명한 낱말만 한 번 더 막는다.
+const READ_DENY_POST = /(update|modify|save|create|register|cancel|approve|reject|confirm|submit|upload|change|edit|write|reply|answer|pay|charge|refund|bank|suspend|resume|pause|activate|deactivate|enable|disable|toggle|bid|budget|insert|patch|login|signin)/i;
 
 /** 읽어도 되는 요청인지. 되면 { url }, 안 되면 { deny: 이유 } */
 function hoonproReadGuard(site, path, method, body) {
