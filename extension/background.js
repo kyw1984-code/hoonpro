@@ -599,8 +599,17 @@ chrome.runtime.onConnect.addListener(port => {
 // (값은 모으지 않는다 — wingProbe.js). 쇼크트리 화면에서 [기록 끝내기]를 누르거나 10분이 지나면 끝난다.
 const WING_PROBE_MATCH = ['https://wing.coupang.com/*', 'https://advertising.coupang.com/*'];
 let wingRecs = null;
+let wingSeen = {};
 chrome.runtime.onMessage.addListener(msg => {
-  if (msg && msg.type === 'wing-rec' && wingRecs && wingRecs.length < 300 && msg.rec) wingRecs.push(msg.rec);
+  if (!msg || msg.type !== 'wing-rec' || !wingRecs || wingRecs.length >= 300 || !msg.rec) return;
+  // 같은 요청은 화면을 여러 번 열어도 두 번까지만 담는다 (누른 버튼·이름표는 그대로 담는다)
+  const r = msg.rec;
+  if (r.how === 'xhr' || r.how === 'fetch' || r.how === 'page') {
+    const key = r.how + r.m + r.u;
+    wingSeen[key] = (wingSeen[key] || 0) + 1;
+    if (wingSeen[key] > 2) return;
+  }
+  wingRecs.push(r);
 });
 async function wingProbeUnregister() {
   try { await chrome.scripting.unregisterContentScripts({ ids: ['hp-wing-probe', 'hp-wing-relay'] }); } catch { /* 넣은 적이 없다 */ }
@@ -617,7 +626,7 @@ chrome.runtime.onConnect.addListener(port => {
     const back = port.sender && port.sender.tab ? port.sender.tab.id : null;
     try {
       await wingProbeUnregister();
-      wingRecs = [];
+      wingRecs = []; wingSeen = {};
       await chrome.scripting.registerContentScripts([
         { id: 'hp-wing-relay', matches: WING_PROBE_MATCH, js: ['wingRelay.js'], runAt: 'document_start', allFrames: true, persistAcrossSessions: false },
         { id: 'hp-wing-probe', matches: WING_PROBE_MATCH, js: ['wingProbe.js'], runAt: 'document_start', world: 'MAIN', allFrames: true, persistAcrossSessions: false },
