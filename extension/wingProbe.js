@@ -15,7 +15,7 @@
     if (typeof v === 'object') return 'obj';
     return typeof v;
   };
-  var keyName = function (k) { return /^\d{4,}$/.test(k) ? '#' : String(k).slice(0, 40); };
+  var keyName = function (k) { k = String(k); return /^\d{4,}$/.test(k) ? '#' : k.length > 32 || /^eyJ/.test(k) ? 'k' + k.length : k; };
   var keysOf = function (o) {
     var out = [];
     try { Object.keys(o).slice(0, 30).forEach(function (k) { var v = o[k]; out.push(keyName(k) + ':' + (PLAIN.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v).length <= 20 ? mask(v) : kind(v))); }); } catch (e) { /* 못 읽으면 비워 둔다 */ }
@@ -75,6 +75,13 @@
       var x = new URL(url, location.href);
       if (/\.(js|css|png|jpe?g|gif|webp|svg|woff2?|ttf|ico|map)$/i.test(x.pathname)) return;
       if (/log|track|beacon|sentry|analytics|gtm|pixel|rum|metric/i.test(x.host + x.pathname) && how !== 'link') return;
+      // 정산과 상관없는 것들 — 보안 점검, 공통 틀, 첫 화면의 카드 (이것들이 기록 칸을 다 채웠다, 2026-11 첫 진단)
+      if (how === 'xhr' || how === 'fetch') {
+        if (/icg-in\.com$|^ljc\./i.test(x.host)) return;
+        if (/^\/winglayout\/|\/home-?cards?\/|\/card\/|\/homecard\/|\/cards\/|nudg|\/graphql$/i.test(x.pathname)) return;
+        if (/^(\/[A-Za-z0-9_-]{2,12}){6,}$/.test(x.pathname) && !/tenants|api/i.test(x.pathname)) return;
+        if (location.pathname === '/') return;
+      }
       var path = mask(x.pathname);
       var key = how + method + x.host + path;
       seen[key] = (seen[key] || 0) + 1;
@@ -138,8 +145,35 @@
       if (sig === lastPage) return;
       lastPage = sig;
       send({ how: 'page', m: window.top === window ? 'top' : 'frame', u: x.host + mask(x.pathname), q: query(x), s: 0, c: '', b: frames.length ? 'frames=' + frames.slice(0, 6).join(' ') : '', r: '', at: mask(x.hash).slice(0, 60) });
+      setTimeout(labels, 2500);
     } catch (e) { /* 위와 같다 */ }
   };
+  // 화면의 이름표만 적는다 — 표 머리글, 버튼·탭 이름, 화면에 박혀 온 자료의 키 이름. 표 안의 값은 적지 않는다.
+  var lastLabels = '';
+  var label = function (el) { return (el.textContent || '').replace(/\s+/g, ' ').trim(); };
+  var noValue = function (t) { return t.length >= 1 && t.length <= 24 && !/\d{3,}/.test(t); };
+  function labels() {
+    try {
+      if (location.pathname === '/') return;
+      var th = [], bt = [], emb = [];
+      document.querySelectorAll('th, [role=columnheader]').forEach(function (e) { var t = label(e); if (noValue(t) && th.indexOf(t) < 0 && th.length < 60) th.push(t); });
+      document.querySelectorAll('button, [role=tab], [role=button], a[download]').forEach(function (e) { var t = label(e); if (noValue(t) && bt.indexOf(t) < 0 && bt.length < 40) bt.push(t); });
+      document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__').forEach(function (e) { if (emb.length < 3) emb.push((e.id || 'json') + ':' + shape(e.textContent).slice(0, 700)); });
+      var sig = th.join('|') + '#' + bt.join('|');
+      if (sig === lastLabels || (!th.length && !bt.length && !emb.length)) return;
+      lastLabels = sig;
+      send({ how: 'labels', m: window.top === window ? 'top' : 'frame', u: location.host + mask(location.pathname), q: 'tables=' + document.querySelectorAll('table').length + ',rows=' + document.querySelectorAll('tbody tr').length, s: 0, c: '', b: 'th=' + th.join('|'), r: 'btn=' + bt.join('|') + (emb.length ? ' emb=' + emb.join(' ; ') : ''), at: here() });
+    } catch (e) { /* 위와 같다 */ }
+  }
+  setInterval(labels, 5000);
+  // 누른 버튼의 이름 — 어느 버튼이 어느 요청을 부르는지 맞춰 보려고
+  document.addEventListener('click', function (ev) {
+    try {
+      var b = ev.target && ev.target.closest ? ev.target.closest('button, [role=button], [role=tab], a') : null;
+      var t = b ? label(b) : '';
+      if (b && noValue(t)) send({ how: 'click', m: b.tagName, u: location.host + mask(location.pathname), q: '', s: 0, c: '', b: t, r: '', at: here() });
+    } catch (e) { /* 위와 같다 */ }
+  }, true);
   ['pushState', 'replaceState'].forEach(function (fn) {
     var orig = history[fn];
     history[fn] = function () { var r = orig.apply(this, arguments); setTimeout(page, 800); return r; };

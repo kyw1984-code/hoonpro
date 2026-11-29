@@ -25,7 +25,13 @@ export function WingProbe({ onClose }: { onClose: () => void }) {
       stopRef.current = job.stop;
       const got = await job.done;
       setStep('기록을 보내는 중…');
-      const saved = await coupangApi.extCapture({ kind: site === 'ads' ? 'ads-probe' : 'wing-settle', found: got.requests.length > 0, ext: ext ?? '', requests: got.requests });
+      // 서버 로그는 한 번에 많이 적으면 뒤쪽이 잘린다 — 60건씩 나눠 보낸다
+      const saved = { count: 0 };
+      for (let i = 0; i < got.requests.length || i === 0; i += 60) {
+        const part = await coupangApi.extCapture({ kind: `${site === 'ads' ? 'ads-probe' : 'wing-settle'}:${i / 60 + 1}`, found: got.requests.length > 0, ext: ext ?? '', requests: got.requests.slice(i, i + 60) });
+        saved.count += part.count;
+        await new Promise(r => setTimeout(r, 400));
+      }
       setDone(saved.count > 0
         ? `기록 ${saved.count}건을 남겼습니다. 이제 이 기록으로 기능을 만들 수 있습니다.`
         : '기록이 한 건도 없습니다. 윙에 로그인한 뒤 정산 화면을 열고 다시 해 주세요.');
@@ -44,7 +50,7 @@ export function WingProbe({ onClose }: { onClose: () => void }) {
       </div>
       <ol className="mt-1 list-decimal space-y-1 pl-4 text-[12px] leading-relaxed text-ink-2">
         <li>[진단 시작]을 누르면 쿠팡 윙이 새 탭으로 열립니다.</li>
-        <li>윙에서 <b className="text-ink">로켓그로스 정산</b> 화면을 열어 기간을 고르고 조회합니다. 입출고비·배송비가 상품별(또는 주문별)로 보이는 화면까지 들어가 주세요. <b className="text-ink">엑셀 다운로드</b> 버튼이 있으면 한 번 눌러 주세요.</li>
+        <li>윙에서 <b className="text-ink">로켓그로스 정산</b> 화면을 열어 기간을 고르고 조회합니다. 입출고비·배송비가 상품별(또는 주문별)로 보이는 화면까지 들어가 주세요. 반드시 <b className="text-ink">[조회]를 누르고</b>, 목록의 한 줄(상세)을 눌러 보고, <b className="text-ink">엑셀 다운로드</b>도 눌러 주세요 — 누른 것만 기록됩니다.</li>
         <li>이어서 <b className="text-ink">판매분석(옵션별 다운로드)</b>, <b className="text-ink">로켓그로스 재고</b>, <b className="text-ink">상품 목록(아이템위너)</b> 화면도 한 번씩 열어 주세요. 연 화면만 기능으로 만들 수 있습니다.</li>
         <li>이 탭으로 돌아와 <b className="text-ink">[기록 끝내기]</b>를 누릅니다 (10분이 지나면 저절로 끝납니다).</li>
       </ol>
