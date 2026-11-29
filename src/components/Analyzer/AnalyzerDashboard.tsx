@@ -5,7 +5,7 @@ import { getToken } from "../../lib/auth";
 import { coupangApi } from "../../lib/coupang";
 import { extractDailyAdCost, extractItemAdCost } from "../../lib/adcost";
 import { parseAdReportBuffer } from "../../lib/adReport";
-import { AdCenterConnect } from "../AdCenter/AdCenterConnect";
+import { AdDataSource, type AdReportMeta } from "./AdDataSource";
 import { computeMargin, optionMarginTable } from "../../lib/marginMath";
 // 지면 분류·열 찾기·숫자 읽기는 한 곳에서만 한다. 지금 보고서와 저장본을
 // 같은 규칙으로 읽어야 변화가 아닌 것이 변화로 보이지 않는다.
@@ -92,6 +92,8 @@ export function AnalyzerDashboard() {
   const [presetBusy, setPresetBusy] = useState(false);
   const [presetMsg, setPresetMsg] = useState<string>("");
   const [error, setError] = useState<string>("");
+  // 화면에 올라온 것이 광고센터에서 가져온 보고서일 때 그 기간·가져온 시각 (파일을 올리면 비운다)
+  const [reportMeta, setReportMeta] = useState<AdReportMeta | null>(null);
 
   // 고객이 실제로 낸 돈 = 주문금액 − 즉시할인쿠폰.
   // 수수료도 마진도 이 금액이 기준이다. 쿠폰 전 금액으로 계산하면 들어오지도
@@ -113,6 +115,7 @@ export function AnalyzerDashboard() {
     if (!file) return;
     setFileName(file.name);
     setError("");
+    setReportMeta(null);
     try {
       // 파싱은 광고센터 북마클릿과 같은 곳(adReport)에서 한다. 제목 줄이 헤더 위에 있는
       // 보고서, EUC-KR, BOM 처리를 한 군데서만 고치면 양쪽에 같이 반영된다.
@@ -666,6 +669,8 @@ export function AnalyzerDashboard() {
       if (!report || !report.rows?.length) return false;
       setRawData(report.rows);
       setFileName(`광고센터에서 가져온 보고서 (${report.from} ~ ${report.to}${report.truncated ? " · 일부만" : ""})`);
+      setReportMeta({ from: report.from, to: report.to, savedAt: report.savedAt });
+      setError("");
       return true;
     } catch {
       return false;
@@ -990,28 +995,28 @@ export function AnalyzerDashboard() {
           <div className="mb-8">
             <h1 className="text-[20px] font-semibold text-ink mb-2">📊 쇼크트리 훈프로 쿠팡 광고 성과 분석기</h1>
             <p className="text-ink-2">
-              아래 [광고센터 연결]로 버튼 한 번에 가져오거나, 쿠팡 보고서(CSV·XLSX)를 직접 올리면 운영 전략이 자동으로 만들어집니다.
+              확장프로그램으로 광고센터 보고서를 버튼 한 번에 가져와 캠페인·키워드·순이익까지 진단합니다.
             </p>
           </div>
 
-          {/* File Upload */}
-          <div className="mb-8">
-            <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-line-strong border-dashed rounded-card cursor-pointer bg-paper hover:bg-paper-2 transition-colors">
-              <div className="flex flex-col items-center justify-center pt-5 pb-6">
-                <Upload className="w-8 h-8 text-ink-3 mb-2" />
-                <p className="mb-2 text-sm text-ink-2"><span className="font-semibold">클릭하여 파일 업로드</span> 또는 드래그 앤 드롭</p>
-                <p className="text-xs text-ink-2">CSV, XLSX 파일 지원</p>
-              </div>
-              <input type="file" className="hidden" accept=".csv, .xlsx" onChange={handleFileUpload} />
-            </label>
-            {fileName && <p className="mt-2 text-sm text-positive font-medium">선택된 파일: {fileName}</p>}
-            {error && <p className="mt-2 text-sm text-critical font-medium">{error}</p>}
-          </div>
+          {/* 광고 데이터 가져오기 — 확장프로그램이 기본, 파일·즐겨찾기는 접어 둔다 */}
+          <AdDataSource meta={reportMeta} onLoaded={loadSavedAdReport} onFile={handleFileUpload} fileName={fileName} error={error} />
 
-          {/* 광고비만 필요하면 파일을 내려받을 필요가 없다 — 광고센터에서 버튼 하나로 들어온다 */}
-          <div className="mb-8">
-            <AdCenterConnect compact />
-          </div>
+          {/* 아직 자료가 없을 때 — 가져오면 무엇을 보게 되는지 */}
+          {rawData.length === 0 && (
+            <div className="rounded-panel border border-dashed border-line-strong bg-paper p-6">
+              <p className="text-sm font-semibold text-ink">가져오면 이런 것을 봅니다</p>
+              <ul className="mt-3 grid gap-x-6 gap-y-2 text-[12.5px] text-ink-2 sm:grid-cols-2">
+                <li><b className="text-ink">광고 성과 한눈에</b> — 광고비·광고 매출·ROAS·순이익과 종합 등급</li>
+                <li><b className="text-ink">캠페인·노출 위치별 성과</b> — 어디에 쓴 돈이 벌어 오는지</li>
+                <li><b className="text-ink">키워드 정밀 진단</b> — 키울 키워드와 돈만 쓰는 키워드(제외 후보)</li>
+                <li><b className="text-ink">지난 보고서와 비교</b> — 저장해 두면 바뀐 점을 견줍니다</li>
+                <li><b className="text-ink">운영 제안</b> — 입찰가·예산을 어떻게 바꿀지</li>
+                <li><b className="text-ink">정산AI 순이익에 광고비 반영</b> — 따로 올리지 않아도 됩니다</li>
+              </ul>
+              <p className="mt-3 text-[11.5px] text-ink-3">왼쪽의 판매가·원가는 쿠팡 연동에서 자동으로 채워집니다. 채워져 있어야 순이익과 손익분기 판정이 정확합니다.</p>
+            </div>
+          )}
 
           {processedData && !("error" in processedData) && (
             <div className="space-y-8">
