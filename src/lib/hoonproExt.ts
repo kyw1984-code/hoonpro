@@ -135,7 +135,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000, page 
 // 2026-11-29 스토어에 1.4.3이 게시돼 스토어 설치로 바꿨다. 스토어 심사 전인 새 버전을 급히 돌려야 하면 false로 되돌린다.
 export const EXT_VIA_STORE = true;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.4.3';
+export const EXT_FILE_VERSION = '1.4.4';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -342,6 +342,31 @@ export function runAliProbeViaExtension(onProgress: (step: string) => void): Pro
     window.addEventListener('message', onMsg);
     window.postMessage({ hoonproExt: true, type: 'ali-probe', requestId }, window.location.origin);
   });
+}
+
+/** 윙 정산 진단을 할 수 있는 최소 버전 */
+export const EXT_WING_PROBE_MIN = '1.4.4';
+
+/**
+ * 윙 정산 진단 — 확장프로그램이 윙 탭을 열고, 사람이 로켓그로스 정산·입출고비 화면을 여는 동안 화면이 부른
+ * 요청의 주소·항목 이름·응답 생김새만 모아 온다 (값은 모으지 않는다). stop()을 부르면 그때까지의 기록으로 끝낸다.
+ */
+export function runWingProbeViaExtension(onProgress: (step: string, count: number) => void): { done: Promise<{ requests: unknown[] }>; stop: () => void } {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const done = new Promise<{ requests: unknown[] }>((resolve, reject) => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      if (d.kind === 'progress') onProgress(String(d.step || ''), Number(d.count) || 0);
+      else if (d.kind === 'done') { cleanup(); resolve({ requests: Array.isArray(d.requests) ? d.requests : [] }); }
+      else if (d.kind === 'error') { cleanup(); reject(new Error(d.message || '확장 프로그램 오류')); }
+    };
+    const timer = setTimeout(() => { cleanup(); reject(new Error('11분 안에 끝나지 않았습니다. 다시 눌러주세요.')); }, 660_000);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'wing-probe', requestId }, window.location.origin);
+  });
+  return { done, stop: () => window.postMessage({ hoonproExt: true, type: 'wing-probe-stop', requestId }, window.location.origin) };
 }
 
 /** 사진으로 1688 상품을 찾을 수 있는 최소 버전 */
