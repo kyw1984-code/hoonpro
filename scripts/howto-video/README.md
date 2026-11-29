@@ -11,6 +11,7 @@ node scripts/howto-video/profit.mjs                      # 정산AI › 순이�
 node scripts/howto-video/scenes-coupang.mjs [view ...]   # 정산AI 하위 화면 13개 (예: costs price)
 node scripts/howto-video/scenes-tabs.mjs [tab ...]       # 홈·순위추적·리뷰·광고분석·코칭·내 작업·구독
 node scripts/howto-video/scenes-listing.mjs              # 상품등록AI
+# 확장프로그램이 필요한 화면은 record({ ext })로 가짜 확장프로그램을 붙인다 (sourcing.mjs · scenes-tabs.mjs analyzer 참고)
 # → scripts/howto-video/out/*.mp4 를 public/howto/ 로 옮기고 src/lib/howto.ts 의 video: 에 연결
 ```
 

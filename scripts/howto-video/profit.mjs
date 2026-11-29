@@ -3,7 +3,7 @@ import { profitMocks, fakeToken, TOKEN_KEY } from './mocks.mjs';
 
 await record({
   name: 'coupang-profit-guide',
-  title: '정산AI · 순이익',
+  title: '정산AI · 정산 요약',
   subtitle: '매출에서 수수료 · 원가 · 광고비를 뺀 진짜 이익',
   token: fakeToken(), tokenKey: TOKEN_KEY,
   mocks: profitMocks,
@@ -52,7 +52,7 @@ await record({
     await h.spot('button:has-text("엑셀 내려받기")', 2400, 8);
     await h.sleep(300);
 
-    await h.cap('아래로 내리면 <b>월별 순이익</b>과 <b>쿠폰 효과 비교</b>가 이어집니다');
+    await h.cap('아래로 내리면 <b>월별 순이익</b>이 이어집니다. 단계별 계산은 <b>정산 명세</b> 탭에서 봅니다');
     await h.scroll('h3:has-text("월별 순이익")', { after: 800 });
     await h.spot('h3:has-text("월별 순이익")', 1800, 8);
     await h.sleep(1200);

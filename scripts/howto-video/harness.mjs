@@ -58,7 +58,10 @@ async function installOverlay(page) {
 
 export function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-export async function record({ name, title, subtitle, token, tokenKey, mocks, session = {}, local = {}, viewport = { width: 1280, height: 800 }, run }) {
+// ext: 확장프로그램(쇼크트리AI)이 깔려 있는 것처럼 꾸민다. 실제 확장프로그램은 녹화 브라우저에 없으므로
+//   화면이 보내는 요청(postMessage)에 가짜 답을 돌려준다. handlers는 "{ 'wing-stats': (d, reply) => … }" 꼴의 문자열이고
+//   reply(메시지, 지연ms)로 진행·완료를 보낸다. 표시등(status)은 모두 초록으로 답한다.
+export async function record({ name, title, subtitle, token, tokenKey, mocks, session = {}, local = {}, viewport = { width: 1280, height: 800 }, ext = null, run }) {
   const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
   const ctx = await browser.newContext({
     viewport, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
@@ -86,6 +89,19 @@ export async function record({ name, title, subtitle, token, tokenKey, mocks, se
     for (const [k, v] of Object.entries(ss)) sessionStorage.setItem(k, v);
     for (const [k, v] of Object.entries(ls)) localStorage.setItem(k, v);
   }, [session, local]);
+  if (ext) await page.addInitScript(([version, src]) => {
+    const mark = () => document.documentElement && document.documentElement.setAttribute('data-hoonpro-ext', version);
+    mark(); document.addEventListener('DOMContentLoaded', mark);
+    const handlers = new Function('return (' + src + ')')();
+    window.addEventListener('message', ev => {
+      const d = ev.data;
+      if (ev.source !== window || !d || d.hoonproExt !== true) return;
+      const reply = (m, ms = 0) => setTimeout(() => window.postMessage({ hoonproExtReply: true, requestId: d.requestId, ...m }, location.origin), ms);
+      if (d.type === 'ping') { window.postMessage({ hoonproExtReady: true, version }, location.origin); return; }
+      if (d.type === 'status') { reply({ kind: 'status', wing: true, ads: true, shop: true }); return; }
+      if (handlers[d.type]) handlers[d.type](d, reply);
+    });
+  }, [ext.version, ext.handlers]);
   // confirm()·alert()는 자동으로 확인한다 — 안 그러면 녹화가 멈춘다
   page.on('dialog', d => d.accept().catch(() => {}));
   page.on('pageerror', e => console.warn('[pageerror]', e.message));

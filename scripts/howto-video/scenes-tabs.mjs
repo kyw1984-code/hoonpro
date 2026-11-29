@@ -10,6 +10,27 @@ const innerScroll = (h, sel, offset = 90) => h.page.locator(sel).first().evaluat
   if (!p) return; const top = el.getBoundingClientRect().top - p.getBoundingClientRect().top + p.scrollTop - off; p.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
 }, offset).catch(() => {});
 
+// 확장프로그램이 광고센터 보고서를 받아 오는 것을 흉내 낸다 — 진행 문구를 차례로 보내고 3초쯤 뒤 끝낸다
+const ymd = d => Number(new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, ''));
+const AD_HANDLERS = `{
+  'ad-report': (d, reply) => {
+    reply({ kind: 'progress', step: '광고센터에서 보고서를 만드는 중…' }, 300);
+    reply({ kind: 'progress', step: '보고서를 내려받는 중…' }, 1700);
+    reply({ kind: 'done', url: 'https://advertising.coupang.com/report/demo.xlsx', from: ${ymd(new Date(Date.now() - 29 * 86400_000))}, to: ${ymd(new Date())} }, 2600);
+  },
+}`;
+// 가져오기 전에는 저장된 보고서가 없다가, 가져온 뒤에는 있는 것으로 답한다
+function extMocks() {
+  let fetched = false;
+  return async (r) => {
+    if (r.path === '/api/coupang' && r.q.action === 'ad-import-url') { fetched = true; return { ok: true, from: r.body?.from, to: r.body?.to, days: 30, source: 'report', total: 1384000 }; }
+    if (r.path === '/api/coupang' && r.q.action === 'ad-report-raw' && !fetched) return { report: null };
+    const res = await tabMocks(r);
+    if (res && res.report && r.q.action === 'ad-report-raw') return { report: { ...res.report, savedAt: new Date().toISOString(), offset: 0, hasMore: false, rowCount: res.report.rows.length } };
+    return res;
+  };
+}
+
 const scenes = {
   home: { title: '홈', subtitle: '오늘 볼 것만 한 화면에', steps: 6, async run(h) {
     await h.cap('홈은 <b>오늘 볼 것</b>만 모아 둔 화면입니다. 처음이면 위에 시작 안내가 뜹니다');
@@ -68,13 +89,17 @@ const scenes = {
     await h.cap('<b>내 작업에 저장</b>하면 나중에 [내 작업]에서 다시 볼 수 있습니다');
     await h.spot('button:has-text("내 작업에 저장")', 2400, 8).catch(() => wait(h, 2400));
   } },
-  analyzer: { title: '광고분석AI', subtitle: '광고 보고서로 키워드마다 판정합니다', steps: 7, async run(h) {
-    await h.cap('왼쪽 <b>마진 계산 설정</b> — [쿠팡 연동에서 불러오기]를 누르면 판매가 · 쿠폰 · 원가가 자동으로 들어옵니다');
-    await h.spot('button:has-text("쿠팡 연동에서 불러오기")', 2400, 8).catch(() => wait(h, 2400));
-    await h.cap('그 아래 <b>손익분기 ROAS</b>가 판정 기준입니다. 이 값보다 낮은 키워드는 돈을 잃는 키워드입니다');
-    await h.spot('text=손익분기 ROAS', 2400, 8).catch(() => wait(h, 2400));
-    await h.cap('광고 보고서는 <b>광고센터 연결</b> 버튼으로 가져오거나 파일로 올립니다. 이미 가져온 보고서가 표시됩니다');
-    await h.spot('text=/선택된 파일/', 2400, 8).catch(() => wait(h, 2400));
+  // 광고분석AI는 확장프로그램으로 보고서를 가져오는 것부터 보여 준다 (ext: 가짜 확장프로그램, fetched: 가져오기 전에는 보고서 없음)
+  analyzer: { title: '광고분석AI', subtitle: '광고센터에서 가져와 바로 분석합니다', steps: 8, ext: true, async run(h) {
+    await h.cap('먼저 화면 위 <b>표시등</b> — 확장프로그램을 설치하고 같은 크롬에서 광고센터에 로그인해 둡니다');
+    await h.spot('header >> text=광고센터', 2400, 12).catch(() => wait(h, 2400));
+    await h.cap('<b>기간</b>을 고르고 [가져와서 분석하기]를 누릅니다. 파일을 내려받지 않습니다');
+    await h.spot('button:has-text("최근 30일")', 1400, 6).catch(() => wait(h, 1400));
+    await h.click('button:has-text("가져와서 분석하기")', { after: 3600 });
+    await h.cap('보고서를 받아 오면 <b>새로고침 없이</b> 그 자리에서 분석이 나옵니다. 정산AI 순이익에도 광고비가 들어갑니다');
+    await h.spot('text=지금 보고 있는 보고서', 2600, 12).catch(() => wait(h, 2600));
+    await h.cap('왼쪽 <b>마진 계산 설정</b>은 쿠팡 연동에서 판매가 · 쿠폰 · 원가를 자동으로 채웁니다. <b>손익분기 ROAS</b>가 판정 기준입니다');
+    await h.spot('text=손익분기 ROAS', 2600, 8).catch(() => wait(h, 2600));
     await h.cap('<b>핵심 성과 지표</b> — 순이익 · 전환매출 · 광고비 · ROAS · 판매수량 · 전환율');
     await innerScroll(h, 'h3:has-text("핵심 성과 지표")');
     await wait(h, 2600);
@@ -137,7 +162,9 @@ for (const [tab, sc] of Object.entries(scenes)) {
   if (only.length && !only.includes(tab)) continue;
   await record({
     name: `${tab}-guide`, title: sc.title, subtitle: sc.subtitle,
-    token: fakeToken(), tokenKey: TOKEN_KEY, mocks: tabMocks,
+    token: fakeToken(), tokenKey: TOKEN_KEY,
+    mocks: sc.ext ? extMocks() : tabMocks,
+    ext: sc.ext ? { version: '1.4.3', handlers: AD_HANDLERS } : null,
     local: { 'hoonpro_product_ranks': JSON.stringify({ '900': { keyword: '여자 니트티', checked: true, rank: 11, page: 1, at: Date.now() } }) },
     async run(h) {
       h.steps(sc.steps);
