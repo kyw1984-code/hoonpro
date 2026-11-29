@@ -6,7 +6,7 @@ import { DEFAULT_FEATURE_LIMITS, decideQuota, isDisabled, parseLimits, LIMIT_UNL
 import { createClient } from "@supabase/supabase-js";
 import { runCron } from "../src/lib/cronHeartbeat.js";
 import { emailFrom } from "../src/lib/emailFrom.js";
-import { createHmac } from "crypto";
+import { createHash, createHmac } from "crypto";
 import jwt from "jsonwebtoken";
 // ESM이라 상대 경로 import에는 확장자가 필요하다. 빠지면 함수가 통째로 죽는다.
 import { tabDisabledMessage, featureHidden } from "../lib/feature-gate.js";
@@ -479,6 +479,52 @@ ${candidates.map((c, i) => `${i + 1}. ${c}`).join("\n")}
   } catch (e: any) {
     console.warn("[태그] 관계없는 검색어 거르기 실패 — 그대로 돌려줌", { detail: String(e?.message ?? e).slice(0, 120) });
     return res.status(200).json({ kept: candidates, removed: [], filtered: false });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 1688 상품명(중국어)을 한국어로 옮긴다 — '사진으로 1688 찾기' 결과를 읽기 쉽게.
+ * 번역은 덤이라 실패해도 오류를 내지 않고 빈 값을 돌려준다.
+ */
+async function handleAliTranslate(req: VercelRequest, res: VercelResponse, decoded: any) {
+  const titles: string[] = (Array.isArray(req.body?.titles) ? req.body.titles : []).slice(0, 60).map((t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 120));
+  const empty = titles.map(() => "");
+  if (titles.length === 0) return res.status(200).json({ ko: [] });
+  const apiKey = (process.env.OPENAIAPIKEY || process.env.OPENAI_API_KEY || "").trim();
+  if (!apiKey) return res.status(200).json({ ko: empty });
+  const cacheKey = `alitr:v1:${createHash("sha1").update(titles.join("\n")).digest("hex")}`;
+  const cached = await cacheGet(cacheKey);
+  if (cached && Array.isArray(cached.payload?.ko) && cached.payload.ko.length === titles.length) return res.status(200).json({ ko: cached.payload.ko });
+  const model = String(process.env.OPENAI_TEXT_MODEL || "gpt-4.1-mini");
+  const prompt = `중국 도매 사이트(1688)의 상품명을 한국어로 옮깁니다. 한국 온라인 쇼핑몰에서 쓰는 자연스러운 말로, 짧게(40자 안쪽) 옮기세요. 꾸밈말(爆款·跨境·厂家直销·批发 등)은 빼고 무엇인지(품목·소재·특징)만 남깁니다. 번호와 순서를 그대로 지키세요.
+
+${titles.map((t, i) => `${i + 1}. ${t}`).join("\n")}
+
+반드시 아래 JSON만 반환: {"ko":["1번 번역","2번 번역", ...]} (항목 수 ${titles.length}개)`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25_000);
+  try {
+    const r = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0, response_format: { type: "json_object" } }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.json();
+    await logCost(decoded?.userId ?? null, "ali-translate", model, { inputTokens: data?.usage?.prompt_tokens, outputTokens: data?.usage?.completion_tokens });
+    const parsed = JSON.parse(data?.choices?.[0]?.message?.content || "{}");
+    const list: unknown[] = Array.isArray(parsed.ko) ? parsed.ko : [];
+    // 개수가 어긋나면 어느 상품의 번역인지 알 수 없다 — 쓰지 않는다
+    if (list.length !== titles.length) return res.status(200).json({ ko: empty });
+    const ko = list.map(v => String(v ?? "").trim().slice(0, 80));
+    await cacheSet(cacheKey, { ko });
+    return res.status(200).json({ ko });
+  } catch (e: any) {
+    console.warn("[1688] 상품명 번역 실패", { detail: String(e?.message ?? e).slice(0, 120), count: titles.length });
+    return res.status(200).json({ ko: empty });
   } finally {
     clearTimeout(timer);
   }
@@ -3287,7 +3333,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "OPTIONS") return res.status(200).end();
   const type = typeof req.query.type === "string" ? req.query.type : "";
   // POST는 확장프로그램이 읽어 온 쿠팡 화면을 받는 두 곳(products·reviews)과 태그 추천뿐이다
-  if (req.method !== "GET" && !(req.method === "POST" && (type === "products" || type === "reviews" || type === "tag-suggest" || type === "tag-filter" || (type === "rankwatch" && req.query.action === "page-put")))) return res.status(405).json({ error: "Method not allowed" });
+  if (req.method !== "GET" && !(req.method === "POST" && (type === "products" || type === "reviews" || type === "tag-suggest" || type === "tag-filter" || type === "ali-translate" || (type === "rankwatch" && req.query.action === "page-put")))) return res.status(405).json({ error: "Method not allowed" });
 
   // 크론은 CRON_SECRET으로 자체 인증. 실행 기록은 관리자 [시스템 상태]에 남는다.
   if (type === "cron") return await runCron(supabase, "sourcing-cron", res, () => handleCron(req, res));
@@ -3329,6 +3375,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (type === "keywords") return handleKeywords(req, res);
   if (type === "tag-suggest") return handleTagSuggest(req, res, decoded);
   if (type === "tag-filter") return handleTagFilter(req, res, decoded);
+  if (type === "ali-translate") return handleAliTranslate(req, res, decoded);
   if (type === "trend") return handleTrend(req, res, decoded?.isAdmin === true);
   if (type === "briefing") return handleBriefing(req, res, decoded);
   if (type === "products") return handleProducts(req, res, decoded);

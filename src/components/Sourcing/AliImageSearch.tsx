@@ -12,22 +12,36 @@ import { EXT_ALI_SEARCH_MIN, EXT_INSTALL_URL, aliSearchHold, extensionVersion, r
 const EVENT = 'hoonpro-ali-search';
 const RATE_KEY = 'hoonpro_cny_rate';
 
+/** 사진으로 1688 찾기 창을 연다 — 돋보기와 [1688 찾기] 버튼이 같이 쓴다. id는 고른 가격을 돌려줄 상품 번호 */
+export function openAliSearch(target: { image: string; name: string; price?: number; id?: string }): void {
+  if (target.image) window.dispatchEvent(new CustomEvent(EVENT, { detail: target }));
+}
+
 /** 상품 사진 위에 얹는 돋보기 버튼. 부모(a·div)에 `relative group/ali`가 있어야 한다 */
-export function AliFindButton({ image, name, price }: { image: string; name: string; price?: number }) {
+export function AliFindButton({ image, name, price, id }: { image: string; name: string; price?: number; id?: string }) {
   if (!image) return null;
   return (
     <button type="button" title="이 사진으로 1688에서 같은 상품 찾기" aria-label="1688에서 같은 상품 찾기"
-      onClick={e => { e.preventDefault(); e.stopPropagation(); window.dispatchEvent(new CustomEvent(EVENT, { detail: { image, name, price } })); }}
+      onClick={e => { e.preventDefault(); e.stopPropagation(); openAliSearch({ image, name, price, id }); }}
       className="absolute bottom-0.5 right-0.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white opacity-0 shadow transition-opacity hover:scale-110 focus:opacity-100 group-hover/ali:opacity-100 [@media(hover:none)]:opacity-90">
       <Search className="h-3.5 w-3.5" />
     </button>
   );
 }
 
-interface Target { image: string; name: string; price?: number }
+interface Target { image: string; name: string; price?: number; id?: string }
+type Sort = 'similar' | 'price' | 'sold';
+/** '3882' · '1万+' · '2.5万' 같은 판매량 표기를 숫자로 */
+const soldNumber = (v: string): number => { const m = String(v || '').match(/([\d.]+)\s*(万)?/); return m ? parseFloat(m[1]) * (m[2] ? 10000 : 1) : 0; };
 
 /** 결과 창 — 화면에 한 번만 둔다 */
-export function AliSearchHost() {
+/**
+ * onPick: 결과에서 상품 하나를 골랐을 때 (위안 가격, 원화 환산). 주면 카드마다 [pickLabel] 버튼이 뜬다.
+ */
+export function AliSearchHost({ onPick, pickLabel = '원가로 넣기' }: { onPick?: (target: Target, item: AliItem, cny: number, krw: number) => void; pickLabel?: string } = {}) {
+  const [sort, setSort] = useState<Sort>('similar');
+  const [onePerShop, setOnePerShop] = useState(false);
+  const [ko, setKo] = useState<Record<string, string>>({});
   const [target, setTarget] = useState<Target | null>(null);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState('');
@@ -36,7 +50,7 @@ export function AliSearchHost() {
   const [rate, setRate] = useState(() => { try { return localStorage.getItem(RATE_KEY) || '200'; } catch { return '200'; } });
 
   const run = async (t: Target) => {
-    setItems([]); setNote(null);
+    setItems([]); setNote(null); setKo({});
     const ext = extensionVersion();
     if (!versionAtLeast(ext, EXT_ALI_SEARCH_MIN)) { setNote(`ext:${ext ?? ''}`); return; }
     const hold = aliSearchHold();
@@ -48,6 +62,8 @@ export function AliSearchHost() {
       const got = await runAliImageSearchViaExtension(big.startsWith('//') ? `https:${big}` : big, setStep);
       setItems(got.items);
       if (got.items.length === 0) setNote(got.message || '1688에서 결과를 읽지 못했습니다.');
+      // 중국어 상품명을 한국어로 옮겨 아래에 붙인다 (못 옮겨도 결과는 그대로 보인다)
+      else void coupangApi.aliTranslate(got.items.map(it => it.title)).then(r => { const m: Record<string, string> = {}; got.items.forEach((it, i) => { if (r.ko[i]) m[it.id] = r.ko[i]; }); setKo(m); }).catch(() => { /* 번역 없이 보여 준다 */ });
       // 1688은 화면을 자주 바꾼다 — 어떻게 읽었는지(값 없이 생김새만) 남겨 못 읽을 때 고친다
       void coupangApi.extCapture({ kind: `1688-search:${got.items.length}:${got.mode || 'fail'}:${got.reason}`.slice(0, 240), found: got.items.length > 0, ext: ext ?? '', requests: got.items.length > 0 ? got.diag.slice(0, 10) : got.diag }).catch(() => { /* 진단용 */ });
     } finally {
@@ -65,6 +81,11 @@ export function AliSearchHost() {
   if (!target) return null;
   const fx = Number(rate) || 0;
   const needExt = note?.startsWith('ext:');
+  // 보기 좋게 고른다: 정렬(닮은 순은 1688이 준 순서 그대로), 업체마다 하나씩
+  let shown = items.map((it, i) => ({ it, i }));
+  if (onePerShop) { const seen = new Set<string>(); shown = shown.filter(({ it }) => { const k = it.company || it.id; if (seen.has(k)) return false; seen.add(k); return true; }); }
+  if (sort === 'price') shown = [...shown].sort((a, b) => (parseFloat(a.it.price) || Infinity) - (parseFloat(b.it.price) || Infinity) || a.i - b.i);
+  if (sort === 'sold') shown = [...shown].sort((a, b) => soldNumber(b.it.sold) - soldNumber(a.it.sold) || a.i - b.i);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={() => !busy && setTarget(null)}>
       <div className="flex max-h-[88vh] w-full max-w-4xl flex-col rounded-card border border-line-strong bg-paper shadow-xl" onClick={e => e.stopPropagation()}>
@@ -96,9 +117,18 @@ export function AliSearchHost() {
           )}
           {!busy && items.length > 0 && (
             <>
-              <p className="mb-3 text-[12px] text-ink-3">1688이 이 사진과 닮았다고 본 순서입니다 ({items.length}개). 같은 상품인지는 사진·옵션을 직접 확인하세요. 원화는 환율만 곱한 값이고 배송비·관세는 들어 있지 않습니다.</p>
+              <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="inline-flex overflow-hidden rounded-control border border-line text-[12px]">
+                  {([['similar', '닮은 순'], ['price', '가격 낮은 순'], ['sold', '판매 많은 순']] as const).map(([v, l]) => (
+                    <button key={v} type="button" onClick={() => setSort(v)} className={`px-3 py-1.5 font-semibold ${sort === v ? 'bg-accent text-white' : 'bg-paper text-ink-2 hover:text-ink'}`}>{l}</button>
+                  ))}
+                </div>
+                <label className="inline-flex items-center gap-1 text-[12px] text-ink-2"><input type="checkbox" checked={onePerShop} onChange={e => setOnePerShop(e.target.checked)} /> 업체마다 하나씩</label>
+                <span className="text-[12px] text-ink-3">{shown.length}개</span>
+              </div>
+              <p className="mb-3 text-[12px] text-ink-3">1688이 이 사진과 닮았다고 본 상품입니다. 같은 상품인지는 사진·옵션을 직접 확인하세요. 원화는 환율만 곱한 값이고 배송비·관세는 들어 있지 않습니다.</p>
               <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {items.map(it => {
+                {shown.map(({ it }) => {
                   const cny = parseFloat(it.price);
                   return (
                     <li key={it.id} className="overflow-hidden rounded-card border border-line bg-paper-2/60">
@@ -106,12 +136,17 @@ export function AliSearchHost() {
                         <img src={it.image} alt="" loading="lazy" referrerPolicy="no-referrer" className="aspect-square w-full bg-white object-cover" />
                         <div className="space-y-1 p-2.5">
                           <p className="text-sm font-semibold text-ink">{Number.isFinite(cny) ? <>¥{cny.toLocaleString()} {fx > 0 && <span className="text-[12px] font-normal text-ink-2">≈ {Math.round(cny * fx).toLocaleString()}원</span>}</> : <span className="text-ink-3">가격은 1688에서 확인</span>}</p>
-                          <p className="line-clamp-2 text-[12px] leading-snug text-ink-2" title={it.title}>{it.title || '상품명 없음'}</p>
+                          {ko[it.id] && <p className="line-clamp-2 text-[12px] font-semibold leading-snug text-ink" title={ko[it.id]}>{ko[it.id]}</p>}
+                          <p className={`line-clamp-2 leading-snug ${ko[it.id] ? 'text-[11px] text-ink-3' : 'text-[12px] text-ink-2'}`} title={it.title}>{it.title || '상품명 없음'}</p>
                           {(it.company || it.location) && <p className="truncate text-[11px] text-ink-3">{[it.company, it.location].filter(Boolean).join(' · ')}</p>}
                           {(it.sold || it.moq || it.years) && <p className="truncate text-[11px] text-ink-3">{[it.sold && `판매 ${it.sold}`, it.moq && `최소 ${it.moq}개`, it.years && `업력 ${it.years}년`].filter(Boolean).join(' · ')}</p>}
                           <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent">1688에서 보기 <ExternalLink className="h-3 w-3" /></p>
                         </div>
                       </a>
+                      {onPick && Number.isFinite(cny) && cny > 0 && (
+                        <button type="button" onClick={() => { onPick(target, it, cny, Math.round(cny * fx)); setTarget(null); }}
+                          className="mx-2.5 mb-2.5 w-[calc(100%-1.25rem)] rounded-control bg-accent px-2 py-1.5 text-[12px] font-semibold text-white hover:opacity-90">{pickLabel}</button>
+                      )}
                     </li>
                   );
                 })}
