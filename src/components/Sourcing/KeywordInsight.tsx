@@ -8,6 +8,7 @@
  *   · 검색량                         ← 네이버 월간 검색량
  * 쿠팡의 '검색어 노출 수'와 '클릭률'은 유료 데이터에만 있어 여기에 없다.
  */
+import { AliFindButton } from './AliImageSearch';
 import { useMemo, useState } from 'react';
 import { Star } from 'lucide-react';
 import { conversionRate } from '../../lib/wingStats';
@@ -142,8 +143,9 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
               return (
                 <li key={p.productId} className="flex flex-col gap-3 rounded-card border border-line bg-paper-2/60 p-3.5 lg:flex-row lg:items-center lg:gap-5">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="relative shrink-0">
+                    <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="group/ali relative shrink-0">
                       <img src={p.productImage} alt="" loading="lazy" className="h-16 w-16 rounded-control border border-line bg-white object-cover" />
+                      <AliFindButton image={p.productImage} name={p.productName} price={p.productPrice} />
                       <span className="absolute -left-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded bg-accent px-1 text-[11px] font-bold text-white" title="쿠팡 검색 화면에서의 실제 순위 (광고 포함)">{p.rank}</span>
                     </a>
                     <div className="min-w-0">

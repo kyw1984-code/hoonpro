@@ -348,11 +348,13 @@ chrome.runtime.onConnect.addListener(port => {
 // 주소·항목 이름·응답의 생김새만 모아 돌려준다. 값(쿠키·토큰·이미지·상품 내용)은 모으지 않는다.
 const ALI_MATCH = ['https://*.1688.com/*'];
 let aliRecs = null;
+let aliItems = null; // 이미지 검색을 맡긴 동안 aliResults.js가 찾은 상품 목록
 chrome.runtime.onMessage.addListener(msg => {
   if (msg && msg.type === 'ali-rec' && aliRecs && aliRecs.length < 120 && msg.rec) aliRecs.push(msg.rec);
+  if (msg && msg.type === 'ali-items' && aliItems && Array.isArray(msg.items) && msg.items.length > aliItems.length) aliItems = msg.items.slice(0, 60);
 });
 async function aliUnregister() {
-  try { await chrome.scripting.unregisterContentScripts({ ids: ['hp-ali-probe', 'hp-ali-relay'] }); } catch { /* 넣은 적이 없다 */ }
+  try { await chrome.scripting.unregisterContentScripts({ ids: ['hp-ali-probe', 'hp-ali-relay', 'hp-ali-results'] }); } catch { /* 넣은 적이 없다 */ }
 }
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'ali-probe') return;
@@ -389,6 +391,155 @@ chrome.runtime.onConnect.addListener(port => {
       aliRecs = null;
       await aliUnregister();
       send({ kind: 'error', message: '1688 진단 중 오류: ' + (e && e.message ? e.message : String(e)) });
+    }
+  });
+});
+
+// ── 1688 이미지 검색 (소싱AI 돋보기) ──
+// 상품 사진으로 1688에서 같은·비슷한 상품을 찾는다. 중계 서버 없이 판매자 크롬으로 1688에 직접 묻는다.
+//  1) 사진 주소를 붙인 1688 이미지 검색 화면을 뒤쪽 탭으로 연다
+//  2) 결과가 안 나오면 사진을 내려받아 1688 화면의 사진 올리기 칸에 넣는다 (사람이 카메라 버튼으로 올리는 것과 같다)
+// 화면이 받은 응답에서 상품 목록을 읽고(aliResults.js), 못 읽으면 화면에 그려진 상품 카드를 읽는다.
+// 로그인·확인(슬라이드) 화면이 뜨면 그 탭을 앞으로 내고 사람에게 맡긴다 — 자동으로 넘기지 않는다.
+const ALI_BLOCK = /login\.(1688|taobao)\.com|\/punish|sec\.1688\.com|\/_____tmd_____|member\/signin/i;
+
+// 1688 화면 안에서 돈다: 그려진 상품 카드를 읽는다 (응답에서 못 읽었을 때)
+function hoonproAliScrape() {
+  var out = [], seen = {};
+  var links = document.querySelectorAll('a[href*="detail.1688.com/offer/"], a[href*="offerId="], [data-offerid], [data-offer-id]');
+  for (var i = 0; i < links.length && out.length < 60; i++) {
+    var el = links[i], href = el.getAttribute('href') || '';
+    var m = href.match(/offer\/(\d{6,})\.html/) || href.match(/offerId=(\d{6,})/);
+    var id = m ? m[1] : (el.getAttribute('data-offerid') || el.getAttribute('data-offer-id') || '');
+    if (!/^\d{6,}$/.test(id) || seen[id]) continue;
+    var card = el;
+    for (var up = 0; up < 6 && card.parentElement; up++) { if (card.querySelector('img') && /[¥￥]|\d+\.\d{2}/.test(card.textContent || '')) break; card = card.parentElement; }
+    var img = card.querySelector('img');
+    var src = img ? (img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '') : '';
+    if (!src) continue;
+    var text = (card.textContent || '').replace(/\s+/g, ' ');
+    var pm = text.match(/[¥￥]\s*(\d+(?:\.\d+)?)/) || text.match(/(\d+\.\d{2})/);
+    var title = (img.getAttribute('alt') || el.getAttribute('title') || '').trim() || text.slice(0, 60);
+    seen[id] = 1;
+    out.push({ id: id, title: title.slice(0, 120), image: src.replace(/^\/\//, 'https://').slice(0, 400), price: pm ? pm[1] : '', company: '', sold: '', moq: '', location: '' });
+  }
+  return { items: out, at: location.host + location.pathname.slice(0, 40), inputs: document.querySelectorAll('input[type=file]').length };
+}
+
+// 1688 화면 안에서 돈다: 사진(base64)을 사진 올리기 칸에 넣는다
+async function hoonproAliUpload(b64, mime) {
+  var bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  var file = new File([bytes], 'image.' + (mime.indexOf('png') >= 0 ? 'png' : 'jpg'), { type: mime });
+  var find = function () {
+    var list = document.querySelectorAll('input[type=file]');
+    for (var i = 0; i < list.length; i++) { var a = list[i].getAttribute('accept') || ''; if (!a || /image|jpg|png/i.test(a)) return list[i]; }
+    return null;
+  };
+  var input = find();
+  if (!input) {
+    // 카메라 버튼을 눌러야 칸이 생기는 화면이 있다
+    var cam = document.querySelector('[class*="image-search"], [class*="imageSearch"], [class*="img-search"], [class*="camera"], [class*="search-by-image"], [class*="image-upload"]');
+    if (cam) { cam.click(); await new Promise(function (r) { setTimeout(r, 800); }); input = find(); }
+  }
+  if (!input) return 'noinput';
+  var dt = new DataTransfer(); dt.items.add(file);
+  input.files = dt.files;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  return 'ok';
+}
+
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'ali-image-search') return;
+  let alive = true;
+  port.onDisconnect.addListener(() => { alive = false; });
+  port.onMessage.addListener(async msg => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const imageUrl = String(msg.imageUrl || '');
+    if (!/^https:\/\/[^\s]+$/.test(imageUrl) || imageUrl.length > 600) return send({ kind: 'error', reason: 'badurl' });
+    const why = [];
+    let tab = null;
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const finish = async (m, keepTab) => {
+      const diag = (aliRecs || []).slice(0, 60);
+      aliRecs = null; aliItems = null;
+      await aliUnregister();
+      if (tab && !keepTab) { try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ } }
+      send(Object.assign({ diag, reason: why.join(',') }, m));
+    };
+    // 결과를 기다린다: 응답에서 읽은 목록이 있으면 그것, 없으면 화면의 상품 카드. 막는 화면이면 'blocked'
+    const collect = async ms => {
+      const until = Date.now() + ms;
+      let last = null;
+      while (alive && Date.now() < until) {
+        await wait(1200);
+        let t;
+        try { t = await chrome.tabs.get(tab.id); } catch { return 'closed'; }
+        if (ALI_BLOCK.test(t.url || '')) return 'blocked';
+        if (aliItems && aliItems.length >= 3) { await wait(1500); return aliItems.slice(); }
+        if (t.status !== 'complete') continue;
+        try {
+          const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: hoonproAliScrape });
+          last = r && r.result;
+          if (last && last.items.length >= 3) return last.items;
+        } catch { /* 화면이 넘어가는 중 */ }
+      }
+      if (last) why.push('dom0@' + last.at + ' inputs=' + last.inputs);
+      return null;
+    };
+    try {
+      await aliUnregister();
+      aliRecs = []; aliItems = [];
+      await chrome.scripting.registerContentScripts([
+        { id: 'hp-ali-relay', matches: ALI_MATCH, js: ['aliRelay.js'], runAt: 'document_start', allFrames: false },
+        { id: 'hp-ali-probe', matches: ALI_MATCH, js: ['aliProbe.js'], runAt: 'document_start', world: 'MAIN', allFrames: false },
+        { id: 'hp-ali-results', matches: ALI_MATCH, js: ['aliResults.js'], runAt: 'document_start', world: 'MAIN', allFrames: false },
+      ]);
+      // 1) 사진 주소를 붙여 연다
+      send({ kind: 'progress', step: '1688에서 사진으로 찾는 중…' });
+      tab = await chrome.tabs.create({ url: 'https://s.1688.com/youyuan/index.htm?tab=imageSearch&imageAddress=' + encodeURIComponent(imageUrl), active: false });
+      let got = await collect(14000);
+      let mode = 'address';
+      // 2) 안 되면 사진을 올린다
+      if (got === null && alive) {
+        why.push('address0');
+        mode = 'upload';
+        send({ kind: 'progress', step: '사진을 1688에 올려 다시 찾는 중…' });
+        let b64 = '', mime = 'image/jpeg';
+        try {
+          const res = await fetch(imageUrl, { credentials: 'omit' });
+          mime = (res.headers.get('content-type') || 'image/jpeg').split(';')[0];
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (!res.ok || buf.length < 500 || buf.length > 8000000) throw new Error('img:' + res.status + '/' + buf.length);
+          let bin = '';
+          for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+          b64 = btoa(bin);
+        } catch (e) { why.push('fetchimg:' + String((e && e.message) || e).slice(0, 40)); }
+        if (b64) {
+          aliItems = [];
+          // 결과 화면에 사진 올리기 칸이 없으면 첫 화면에서 올린다
+          for (const page of ['', 'https://www.1688.com/']) {
+            if (page) { await chrome.tabs.update(tab.id, { url: page }); await waitLoaded(tab.id, 15000); await wait(1500); }
+            let up = 'err';
+            try { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: hoonproAliUpload, args: [b64, mime] }); up = r && r.result; } catch (e) { up = 'err:' + String((e && e.message) || e).slice(0, 40); }
+            why.push('upload' + (page ? '@home' : '@result') + '=' + up);
+            if (up === 'ok') { got = await collect(22000); if (got !== null) break; }
+          }
+        }
+      }
+      if (got === 'blocked') {
+        // 로그인·확인 화면 — 사람이 풀 수 있게 그 탭을 앞으로 낸다
+        try { await chrome.tabs.update(tab.id, { active: true }); } catch { /* 탭이 없다 */ }
+        why.push('blocked');
+        return finish({ kind: 'error', reason0: 'blocked', message: '1688이 로그인 또는 확인(슬라이드)을 요구합니다. 열린 1688 탭에서 풀어 준 뒤 다시 눌러 주세요.' }, true);
+      }
+      if (got === 'closed') return finish({ kind: 'error', message: '1688 탭이 닫혔습니다. 다시 눌러 주세요.' }, true);
+      if (!got || got.length === 0) return finish({ kind: 'error', message: '1688에서 결과를 읽지 못했습니다.' }, false);
+      return finish({ kind: 'done', items: got.slice(0, 40), mode }, false);
+    } catch (e) {
+      why.push('err:' + String((e && e.message) || e).slice(0, 80));
+      return finish({ kind: 'error', message: '1688 검색 중 오류가 났습니다.' }, false);
     }
   });
 });
