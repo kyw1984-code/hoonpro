@@ -55,11 +55,46 @@
       var t = String(text || '').trim();
       if (t.length < 200 || t.length > 6000000) return;
       var m = t.match(/^[\w$.]+\s*\(([\s\S]*)\)\s*;?\s*$/);
-      var before = best.length;
-      walk(JSON.parse(m ? m[1] : t), 0);
-      if (best.length > before) window.postMessage({ hpAliItems: true, items: best.slice(0, 60) }, location.origin);
+      var parsed = JSON.parse(m ? m[1] : t);
+      // 상품 이야기가 든 응답만 생김새를 남긴다 (나머지는 목록만 찾는다)
+      if (/offer/i.test(t.slice(0, 400000))) take(parsed, 'res:' + String((parsed && parsed.api) || '').slice(0, 60));
+      else { var before = best.length; walk(parsed, 0); if (best.length > before) window.postMessage({ hpAliItems: true, items: best.slice(0, 60) }, location.origin); }
     } catch (e) { /* JSON이 아니면 넘어간다 */ }
   };
+  // 응답의 생김새(키 이름·자료형, 값 없음) — 못 읽었을 때 고치는 단서로 함께 넘긴다
+  var shape = function (n, depth) {
+    if (n === null) return 'null';
+    if (Array.isArray(n)) return '[' + n.length + (n.length ? ':' + shape(n[0], depth + 1) : '') + ']';
+    if (typeof n === 'object') return depth > 6 ? '{}' : '{' + Object.keys(n).slice(0, 40).map(function (k) { return k + ':' + shape(n[k], depth + 1); }).join(',') + '}';
+    return typeof n === 'string' ? 's' + n.length : typeof n;
+  };
+  var take = function (obj, api) {
+    var before = best.length;
+    walk(obj, 0);
+    if (best.length > before) window.postMessage({ hpAliItems: true, items: best.slice(0, 60) }, location.origin);
+    try { window.postMessage({ hpAliRec: true, rec: { how: 'jsonp-res', m: '', u: String(api || '').slice(0, 80), q: 'items=' + best.length, s: 0, c: '', b: '', r: shape(obj, 0).slice(0, 2600), at: location.host + location.pathname.slice(0, 40) } }, location.origin); } catch (e) { /* 넘어간다 */ }
+  };
+  // 1688은 검색 결과를 스크립트 태그(JSONP)로 받는다 — 응답이 넘어가는 함수(callback)를 감싸서 읽는다
+  var wrapCallback = function (src) {
+    try {
+      var m = /[?&]callback=([\w$.]+)/.exec(src);
+      if (!m) return;
+      var name = m[1], orig = window[name];
+      if (typeof orig !== 'function' || orig.__hp) return;
+      var api = (/[?&]api=([\w.]+)/.exec(src) || [])[1] || '';
+      var wrapped = function () { try { if (arguments[0] && typeof arguments[0] === 'object') take(arguments[0], api); } catch (e) { /* 넘어간다 */ } return orig.apply(this, arguments); };
+      wrapped.__hp = true;
+      window[name] = wrapped;
+    } catch (e) { /* 넘어간다 */ }
+  };
+  ['appendChild', 'insertBefore'].forEach(function (fn) {
+    var o = Node.prototype[fn];
+    Node.prototype[fn] = function (n) {
+      try { if (n && n.tagName === 'SCRIPT' && n.src && n.src.indexOf('callback=') > 0) wrapCallback(n.src); } catch (e) { /* 넘어간다 */ }
+      return o.apply(this, arguments);
+    };
+  });
+
   var origFetch = window.fetch;
   if (origFetch) window.fetch = function () {
     return origFetch.apply(this, arguments).then(function (res) {
