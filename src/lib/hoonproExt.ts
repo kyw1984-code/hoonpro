@@ -78,7 +78,7 @@ export function base64ToBuffer(b64: string): ArrayBuffer {
 }
 
 /** 크롬 웹스토어의 쇼크트리AI 설치 화면 */
-export const EXT_STORE_URL = 'https://chromewebstore.google.com/search/%EC%87%BC%ED%81%AC%ED%8A%B8%EB%A6%ACAI';
+export const EXT_STORE_URL = 'https://chromewebstore.google.com/detail/%EC%87%BC%ED%81%AC%ED%8A%B8%EB%A6%ACai/peaaadiomkddfcncneeegdfmcijghoed';
 export const WING_URL = 'https://wing.coupang.com/';
 export const ADS_URL = 'https://advertising.coupang.com/';
 export const SHOP_URL = 'https://www.coupang.com/';
@@ -132,13 +132,14 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000, page 
  * 내려받아 설치하게 한다 — 스토어 버전(1.1.2)은 쿠팡 직접 수집·표시등이 안 된다.
  * 스토어가 최신이 되면 EXT_VIA_STORE만 true로 바꾼다.
  */
-export const EXT_VIA_STORE = false;
+// 2026-11-29 스토어에 1.4.3이 게시돼 스토어 설치로 바꿨다. 스토어 심사 전인 새 버전을 급히 돌려야 하면 false로 되돌린다.
+export const EXT_VIA_STORE = true;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
 export const EXT_FILE_VERSION = '1.4.3';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
-  ? ['크롬 웹스토어에서 [Chrome에 추가]를 누릅니다.', '같은 크롬에서 쿠팡윙과 광고센터에 로그인합니다.', '이 화면을 새로고침합니다 → 위쪽 표시등이 초록이면 준비된 것입니다.']
+  ? ['크롬 웹스토어에서 [Chrome에 추가]를 누릅니다.', '같은 크롬에서 쿠팡 · 쿠팡윙 · 광고센터를 열어 로그인합니다.', '이 화면을 새로고침합니다 → 위쪽 표시등이 초록이면 준비된 것입니다.']
   : ['내려받은 zip 파일의 압축을 풉니다.', '크롬 주소창에 chrome://extensions 를 입력하고, 오른쪽 위 [개발자 모드]를 켭니다.', '[압축해제된 확장 프로그램을 로드합니다]를 눌러 압축을 푼 폴더를 고릅니다.', '같은 크롬에서 쿠팡윙과 광고센터에 로그인합니다.', '이 화면을 새로고침합니다 → 위쪽 표시등이 초록이면 준비된 것입니다.'];
 /** 설치 링크에 붙일 속성 — 파일이면 내려받기, 스토어면 새 탭 */
 export const EXT_INSTALL_LINK = EXT_VIA_STORE ? { target: '_blank', rel: 'noopener noreferrer' } : { download: true };
