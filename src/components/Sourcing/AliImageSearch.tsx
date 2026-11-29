@@ -108,7 +108,7 @@ export function AliSearchHost() {
                           <p className="text-sm font-semibold text-ink">{Number.isFinite(cny) ? <>¥{cny.toLocaleString()} {fx > 0 && <span className="text-[12px] font-normal text-ink-2">≈ {Math.round(cny * fx).toLocaleString()}원</span>}</> : <span className="text-ink-3">가격은 1688에서 확인</span>}</p>
                           <p className="line-clamp-2 text-[12px] leading-snug text-ink-2" title={it.title}>{it.title || '상품명 없음'}</p>
                           {(it.company || it.location) && <p className="truncate text-[11px] text-ink-3">{[it.company, it.location].filter(Boolean).join(' · ')}</p>}
-                          {(it.sold || it.moq) && <p className="truncate text-[11px] text-ink-3">{[it.sold && `판매 ${it.sold}`, it.moq && `최소 ${it.moq}개`].filter(Boolean).join(' · ')}</p>}
+                          {(it.sold || it.moq || it.years) && <p className="truncate text-[11px] text-ink-3">{[it.sold && `판매 ${it.sold}`, it.moq && `최소 ${it.moq}개`, it.years && `업력 ${it.years}년`].filter(Boolean).join(' · ')}</p>}
                           <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent">1688에서 보기 <ExternalLink className="h-3 w-3" /></p>
                         </div>
                       </a>

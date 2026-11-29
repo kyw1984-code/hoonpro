@@ -21,6 +21,21 @@
     return null;
   };
   var toItem = function (o) {
+    // 1688 이미지 검색 응답의 실제 모양 (2026-11 확인): { data: { offerId, title, offerPicUrl, priceInfo: { price }, shop: { text }, province, city, saleQuantity, … } }
+    var d = o && o.data;
+    if (d && typeof d === 'object' && d.offerId && /^\d{6,}$/.test(String(d.offerId)) && d.offerPicUrl) {
+      var str = function (v) { return v === null || v === undefined || typeof v === 'object' ? '' : String(v); };
+      var ts = (d.shopAddition && d.shopAddition.tradeService) || {};
+      return {
+        id: String(d.offerId), title: str(d.title).replace(/<[^>]+>/g, '').slice(0, 120),
+        image: str(d.offerPicUrl).replace(/^\/\//, 'https://').slice(0, 400),
+        price: str(d.priceInfo && d.priceInfo.price).slice(0, 12),
+        company: (str(d.shop && d.shop.text) || str(d.shopAddition && d.shopAddition.text) || str(d.loginId)).slice(0, 60),
+        sold: (str(d.saleQuantity) || str(d.bookedCount)).slice(0, 20), moq: '',
+        location: [str(d.province), str(d.city)].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(' ').slice(0, 20),
+        years: str(ts.shopYear || (d.shop && d.shop.tpYear)).slice(0, 4)
+      };
+    }
     var id = first(o, /^(offerId|offerid|itemId|id)$/, 'any', 0);
     var title = first(o, /^(subject|title|simpleSubject|offerTitle|name)$/i, 'string', 0);
     var image = first(o, /(imgUrl|imageUrl|picUrl|image_url|offerPicUrl|^img$|^image$)/i, 'string', 0);

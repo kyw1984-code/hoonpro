@@ -422,7 +422,10 @@ function hoonproAliScrape() {
     if (!src) continue;
     var text = (card.textContent || '').replace(/\s+/g, ' ');
     var pm = text.match(/[¥￥]\s*(\d+(?:\.\d+)?)/) || text.match(/(\d+\.\d{2})/);
-    var title = (img.getAttribute('alt') || el.getAttribute('title') || '').trim() || text.slice(0, 60);
+    // 상품명은 이름에 title이 든 칸에서 읽는다 (링크의 title 속성은 채팅 안내 문구인 때가 있다)
+    var tEl = card.querySelector('[class*="title"], [class*="Title"], [class*="subject"]');
+    var title = ((tEl && tEl.textContent) || img.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
+    if (/点此可以直接和卖家交流/.test(title)) title = '';
     seen[id] = 1;
     out.push({ id: id, title: title.slice(0, 120), image: src.replace(/^\/\//, 'https://').slice(0, 400), price: pm ? pm[1] : '', company: '', sold: '', moq: '', location: '' });
   }
@@ -493,7 +496,7 @@ chrome.runtime.onConnect.addListener(port => {
     // 결과를 기다린다: 응답에서 읽은 목록이 있으면 그것, 없으면 화면의 상품 카드. 막는 화면이면 'blocked'
     const collect = async ms => {
       const until = Date.now() + ms;
-      let last = null;
+      let last = null, reloaded = false;
       while (alive && Date.now() < until) {
         await wait(1200);
         let t;
@@ -504,7 +507,12 @@ chrome.runtime.onConnect.addListener(port => {
         try {
           const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: hoonproAliScrape });
           last = r && r.result;
-          if (last && last.items.length >= 3) return last.items;
+          if (last && last.items.length >= 3) {
+            // 화면에는 결과가 있는데 응답을 하나도 못 봤다 — 읽는 도구가 이 화면에 안 실린 것이다.
+            // 응답에서 읽어야 가격·업체가 정확하므로 화면을 한 번 다시 불러 본다
+            if (!reloaded && aliRecs && aliRecs.length === 0) { reloaded = true; why.push('reload'); try { await chrome.tabs.reload(tab.id); } catch { /* 탭이 없다 */ } await wait(1500); continue; }
+            return last.items;
+          }
         } catch { /* 화면이 넘어가는 중 */ }
       }
       if (last) why.push('dom0@' + last.at + ' inputs=' + last.inputs);

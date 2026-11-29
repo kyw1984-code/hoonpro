@@ -134,7 +134,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000, page 
  */
 export const EXT_VIA_STORE = false;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.4.2';
+export const EXT_FILE_VERSION = '1.4.3';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -346,7 +346,7 @@ export function runAliProbeViaExtension(onProgress: (step: string) => void): Pro
 /** 사진으로 1688 상품을 찾을 수 있는 최소 버전 */
 export const EXT_ALI_SEARCH_MIN = '1.4.2';
 
-export interface AliItem { id: string; title: string; image: string; price: string; company: string; sold: string; moq: string; location: string }
+export interface AliItem { id: string; title: string; image: string; price: string; company: string; sold: string; moq: string; location: string; years?: string }
 
 // 1688도 짧은 사이에 여러 번 부르면 확인(슬라이드) 화면을 띄운다 — 이 브라우저에서 간격과 하루 횟수를 지킨다
 const ALI_GUARD_KEY = 'hoonpro_ali_guard';
