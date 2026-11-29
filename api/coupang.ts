@@ -1,3 +1,4 @@
+import { xsFulfillment } from '../src/lib/rgFeeXs.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { COUPANG_FEE_RATE_PCT, growthSettlement } from '../src/lib/coupangFee.js';
 import { checkMonth, isReserveSettlement, type MonthCheck } from '../src/lib/settlementCheck.js';
@@ -3823,6 +3824,11 @@ interface ProfitRow {
    */
   returnAmount: number;
   unitCostTotal: number;
+  /** 이 옵션의 입출고비(+배송비) 합계 — unitCostTotal에 들어 있다. 적어 둔 값이 없으면 극소형 요금표 값 */
+  fulfillmentCost?: number;
+  fulfillmentUnit?: number;
+  /** entered=원가 입력에 적은 값 · table=그 상품 카테고리의 극소형 요금 · typical=카테고리를 몰라 흔한 값 */
+  fulfillmentSource?: 'entered' | 'table' | 'typical' | null;
   /** 반품 건수 — 배송비는 상자 하나에 한 번 나가므로 이 값으로 곱한다 */
   returnCount: number;
   /** 반품된 개수 — 얼마어치가 돌아왔는지는 이 값으로 센다 */
@@ -3870,7 +3876,7 @@ export async function computeProfit(
     // 판정이 조용히 전부 false가 된다. 합계만 볼 때(lite)도 이 둘은 있어야
     // 월별 리포트·전기 비교·주간 메일의 원가가 순이익 화면과 같아진다.
     selectAll((f, t) => supabase!.from('coupang_items')
-      .select(lite ? 'vendor_item_id, option_name, status, business_type' : 'vendor_item_id, product_name, option_name, sale_price, stock, status, business_type')
+      .select(lite ? 'vendor_item_id, product_id, option_name, sale_price, status, business_type' : 'vendor_item_id, product_id, product_name, option_name, sale_price, stock, status, business_type')
       .eq('user_id', userId)
       .order('vendor_item_id').range(f, t)),
     // 저장된 시각은 한국 시각을 UTC로 옮긴 값이다. 경계도 한국 시각으로 잡아야
@@ -3924,6 +3930,21 @@ export async function computeProfit(
 
   const items = new Map<string, any>();
   for (const it of itemRes.rows) items.set(String(it.vendor_item_id), it);
+
+  // 로켓그로스 입출고비(+배송비): [원가 입력]에 적지 않은 그로스 옵션은 쿠팡 요금표에서 그 상품의 값을 찾아 넣는다.
+  // 사이즈를 알 수 없어 극소형으로 잡는다. 카테고리는 소싱AI [데이터 가져오기]로 받아 둔 것을 쓰고, 없으면 같은 판매가의 가장 흔한 값.
+  const growthProductIds = [...new Set(salesRes.rows.filter((r: any) => r.channel === 'growth')
+    .map((r: any) => String(items.get(String(r.vendor_item_id))?.product_id ?? '')).filter(Boolean))];
+  const categoryByProduct = new Map<string, string>();
+  for (let i = 0; i < growthProductIds.length; i += 200) {
+    try {
+      const { data } = await supabase!.from('sourcing_wing_stats').select('product_id, category')
+        .in('product_id', growthProductIds.slice(i, i + 200)).not('category', 'is', null).limit(2000);
+      for (const r of data ?? []) if (r.category && !categoryByProduct.has(String(r.product_id))) categoryByProduct.set(String(r.product_id), String(r.category));
+    } catch { /* 카테고리를 못 읽으면 흔한 값으로 잡는다 */ }
+  }
+  /** 옵션별로 자동으로 잡은 개당 입출고비 (그로스 판매분에만 붙는다). 일자별 계산이 같이 쓴다 */
+  const autoFulUnit = new Map<string, number>();
 
   const adItemAgg = new Map<string, number>();
   for (const a of adItemRes.rows) {
@@ -4071,6 +4092,22 @@ export async function computeProfit(
     // 배송비는 건수로 곱한다. 3개짜리 반품 한 건에 배송비가 세 번 나가지 않는다.
     row.returnCost = row.returnCount * (c ? Number(c.return_shipping_cost) || 0 : 0);
     const rq = rowQty.get(row.vendorItemId) ?? { market: 0, growth: 0 };
+    // 입출고비: 적어 둔 값이 있으면 그것(전체 수량), 없으면 그 상품의 극소형 요금을 그로스 판매분에 붙인다.
+    const enteredFul = row.resale || !c ? 0 : Number(c.fulfillment_cost) || 0;
+    row.fulfillmentCost = enteredFul * row.quantity;
+    row.fulfillmentUnit = enteredFul;
+    row.fulfillmentSource = enteredFul > 0 ? 'entered' : null;
+    if (!row.resale && enteredFul <= 0 && rq.growth > 0) {
+      const price = row.quantity > 0 && row.salesAmount > 0 ? row.salesAmount / row.quantity : Number(row.salePrice) || 0;
+      const auto = xsFulfillment(categoryByProduct.get(String(items.get(row.vendorItemId)?.product_id ?? '')), price, new Date(`${to}T03:00:00Z`));
+      if (auto) {
+        autoFulUnit.set(row.vendorItemId, auto.perUnit);
+        row.fulfillmentCost = auto.perUnit * rq.growth;
+        row.fulfillmentUnit = auto.perUnit;
+        row.fulfillmentSource = auto.source;
+        row.unitCostTotal += row.fulfillmentCost;
+      }
+    }
     const wing = wingAgg.get(row.vendorItemId);
     // 개당 쿠폰의 출처는 셋이고 앞의 것이 있으면 그것을 쓴다.
     //  1) 쿠폰 관리의 설정값 — 판매자가 아는 바로 그 숫자 (1건당 11,500원)
@@ -4149,6 +4186,8 @@ export async function computeProfit(
       t.commission += r.commission;
       t.settlementAmount += r.settlementAmount;
       t.unitCostTotal += r.unitCostTotal;
+      t.fulfillmentCost += r.fulfillmentCost ?? 0;
+      if (r.fulfillmentSource && r.fulfillmentSource !== 'entered') { t.fulfillmentAuto += r.fulfillmentCost ?? 0; t.fulfillmentAutoOptions += 1; }
       t.returnCount += r.returnCount;
       t.returnQuantity += r.returnQuantity;
       t.returnCost += r.returnCost;
@@ -4158,7 +4197,7 @@ export async function computeProfit(
       t.returnAmount += r.returnAmount;
       return t;
     },
-    { quantity: 0, salesAmount: 0, commission: 0, settlementAmount: 0, unitCostTotal: 0, returnCount: 0, returnQuantity: 0, returnCost: 0, profit: 0, couponDiscount: 0, adCost: 0, returnAmount: 0 },
+    { quantity: 0, salesAmount: 0, commission: 0, settlementAmount: 0, unitCostTotal: 0, fulfillmentCost: 0, fulfillmentAuto: 0, fulfillmentAutoOptions: 0, returnCount: 0, returnQuantity: 0, returnCost: 0, profit: 0, couponDiscount: 0, adCost: 0, returnAmount: 0 },
   );
 
   // 카드의 쿠폰 합계도 행과 같은 기준(단가 × 판매수량)이어야 실매출이 매출과 같은 기준이 된다
@@ -4221,7 +4260,9 @@ export async function computeProfit(
     cur.quantity += qty;
     cur.salesAmount += Number(sale.sales_amount) || 0;
     cur.commission += Number(sale.commission) || 0;
-    cur.profit += (Number(sale.settlement_amount) || 0) - perUnit * qty;
+    // 자동으로 잡은 입출고비도 옵션별 계산과 같이 그로스 판매분에 붙인다
+    const autoFul = sale.channel === 'growth' ? autoFulUnit.get(String(sale.vendor_item_id)) ?? 0 : 0;
+    cur.profit += (Number(sale.settlement_amount) || 0) - (perUnit + autoFul) * qty;
   }
   // 반품 배송비는 접수일에 귀속시킨다. 판매일에 붙이면 손실이 난 날이 어긋난다.
   // requested_at은 정상 UTC 시각이므로 한국 날짜로 옮겨야 한다. 그냥 앞 10글자를

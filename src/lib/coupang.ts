@@ -107,6 +107,11 @@ export interface ProfitRow {
   /** 반품된 물건의 값(실판매가 × 반품수량). 매출에 애초에 안 잡힌 것이라 순이익에서 또 빼지 않는다 */
   returnAmount: number;
   unitCostTotal: number;
+  /** 이 옵션의 입출고비(+배송비) 합계 — unitCostTotal에 들어 있다 */
+  fulfillmentCost?: number;
+  fulfillmentUnit?: number;
+  /** entered=원가 입력에 적은 값 · table=그 상품 카테고리의 극소형 요금 · typical=카테고리를 몰라 흔한 값 */
+  fulfillmentSource?: 'entered' | 'table' | 'typical' | null;
   returnCount: number;
   returnCost: number;
   profit: number;
@@ -137,6 +142,10 @@ export interface ProfitResponse {
     commission: number;
     settlementAmount: number;
     unitCostTotal: number;
+    /** 입출고비(+배송비) 합계 — unitCostTotal에 들어 있다. fulfillmentAuto는 그중 요금표(극소형)로 잡은 몫 */
+    fulfillmentCost?: number;
+    fulfillmentAuto?: number;
+    fulfillmentAutoOptions?: number;
     returnCount: number;
     returnCost: number;
     profit: number;
