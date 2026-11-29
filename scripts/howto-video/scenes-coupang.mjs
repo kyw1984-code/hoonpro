@@ -1,10 +1,69 @@
-// 정산AI 하위 화면 13개. node scenes-coupang.mjs [view ...]
+// 정산AI 전체 안내(overview)와 하위 화면들. node scenes-coupang.mjs [view ...]
 import { record } from './harness.mjs';
-import { fakeToken, TOKEN_KEY } from './mocks.mjs';
+import { fakeToken, TOKEN_KEY, profitMocks } from './mocks.mjs';
 import { coupangMocks } from './mocks-coupang.mjs';
 
 const wait = (h, ms) => h.sleep(ms);
+// 정산 요약·정산 명세는 순이익 자료(profitMocks)가 필요하다. 그로스 옵션에는 요금표(극소형)로 잡은 입출고비를 얹는다
+const settleMocks = async (r) => {
+  if (r.path === '/api/coupang' && (r.q.action === 'profit' || r.q.action === 'profit-monthly' || r.q.action === 'ad-costs' || r.q.action === 'coupon-effect')) {
+    const res = await profitMocks(r);
+    if (r.q.action !== 'profit' || !res?.rows) return res;
+    let ful = 0, n = 0;
+    const rows = res.rows.map(x => {
+      if (x.channel !== 'growth') return x;
+      const unit = x.salePrice < 20000 ? 3080 : x.salePrice < 30000 ? 3355 : 3740;
+      const f = unit * x.quantity; ful += f; n += 1;
+      return { ...x, fulfillmentCost: f, fulfillmentUnit: unit, fulfillmentSource: 'guess', unitCostTotal: x.unitCostTotal + f, profit: x.profit - f, marginRate: Math.round(((x.profit - f) / x.salesAmount) * 1000) / 10 };
+    });
+    const t = res.totals;
+    return { ...res, rows, totals: { ...t, unitCostTotal: t.unitCostTotal + ful, fulfillmentCost: ful, fulfillmentAuto: ful, fulfillmentAutoOptions: n, profit: t.profit - ful, marginRate: Math.round(((t.profit - ful) / t.salesAmount) * 1000) / 10 } };
+  }
+  return coupangMocks(r);
+};
+
 const scenes = {
+  // 정산AI 전체 안내 — 파일 이름은 coupang-guide
+  overview: { name: 'coupang-guide', title: '정산AI', heading: '쇼크트리 정산AI', subtitle: '얼마 팔아 얼마 받고 얼마 남았나', steps: 7, view: 'profit', mocks: settleMocks, async run(h) {
+    await h.cap('쿠팡 윙을 연결해 두면 매출 · 정산 · 반품을 <b>매시간 자동으로</b> 가져옵니다. 급하면 [지금 수집]');
+    await h.spot('button:has-text("지금 수집")', 2400, 8);
+    await h.cap('탭은 정산에 필요한 것만 남겼습니다 — <b>정산 요약 · 정산 명세 · 지급 일정 · 원가 입력</b>');
+    await h.spot('nav[aria-label="쿠팡 분석 화면"]', 2800, 6);
+    await h.cap('<b>정산 요약</b> — 기간의 매출 · 수수료 · 원가 · 광고비와 순이익을 카드와 그래프로 봅니다');
+    await h.spot('div:has(> p:text-is("순이익"))', 2600, 10).catch(() => wait(h, 2600));
+    await h.cap('<b>정산 명세</b> — 그 순이익이 어떻게 나왔는지 단계별로 풀어 줍니다');
+    await h.click('nav[aria-label="쿠팡 분석 화면"] button:has-text("정산 명세")', { after: 1600 });
+    await wait(h, 2200);
+    await h.cap('<b>지급 일정</b> — 쿠팡에서 언제 얼마가 들어오는지 날짜별로 봅니다');
+    await h.click('nav[aria-label="쿠팡 분석 화면"] button:has-text("지급 일정")', { after: 1600 });
+    await wait(h, 2200);
+    await h.cap('<b>원가 입력</b> — 원가를 넣어야 순이익이 맞습니다. 로켓그로스 입출고비는 적지 않으면 요금표(극소형)로 잡습니다');
+    await h.click('nav[aria-label="쿠팡 분석 화면"] button:has-text("원가 입력")', { after: 1600 });
+    await wait(h, 2400);
+    await h.cap('반품 · 쿠폰 · 재고 · 순위 같은 화면은 오른쪽 <b>분석 도구</b>에 모아 두었습니다');
+    await h.click('nav[aria-label="쿠팡 분석 화면"] button:has-text("분석 도구")', { after: 1200 });
+    await wait(h, 2800);
+  } },
+  statement: { title: '정산 명세', subtitle: '순이익이 어떻게 나왔는지 단계별로', steps: 7, mocks: settleMocks, async run(h) {
+    await h.cap('먼저 <b>기간</b>을 고릅니다 — 이번 달 · 지난달 · 최근 7일 · 30일, 또는 직접');
+    await h.click('button:has-text("최근 30일")', { after: 1400 });
+    await h.cap('맨 위 네 숫자 — <b>매출 · 정산 예정액 · 순이익 · 앞으로 받을 돈</b>');
+    await h.spot('p:text-is("정산 예정액")', 2600, 60).catch(() => wait(h, 2600));
+    await h.cap('명세표는 <b>주문금액 → 쿠폰 → 매출 → 수수료 → 정산 예정액</b> 순서로 내려갑니다. 줄마다 매출 대비 비율이 붙습니다');
+    await h.scroll('th:has-text("매출 대비")', { after: 700, offset: 200 });
+    await h.spot('tr:has-text("정산 예정액")', 2800, 4).catch(() => wait(h, 2800));
+    await h.cap('거기서 <b>원가 · 로켓그로스 입출고비 · 반품 · 광고비</b>를 빼면 순이익입니다. 입출고비는 적지 않았으면 요금표(극소형)로 잡습니다');
+    await h.spot('tr:has-text("로켓그로스 입출고비")', 3000, 4).catch(() => wait(h, 3000));
+    await h.cap('오른쪽에는 <b>채널별 매출 · 직전 기간 비교 · 지급 일정</b>이 있습니다');
+    await h.spot('text=채널별 매출', 2400, 14).catch(() => wait(h, 2400));
+    await h.cap('<b>일자별</b> 탭 — 날짜마다 매출 · 수수료 · 광고비 · 순이익과 누적 순이익');
+    await h.click('button:has-text("일자별")', { after: 1400 });
+    await wait(h, 2200);
+    await h.cap('<b>상품별</b> 탭 — 옵션마다 수량 · 매출 · 수수료 · 원가 · 입출고비 · 순이익. 엑셀(CSV)로 받을 수 있습니다');
+    await h.click('button:has-text("상품별")', { after: 1400 });
+    await h.spot('button:has-text("엑셀(CSV)")', 2400, 8).catch(() => wait(h, 2400));
+  } },
+
   health: { title: '훈프로 상품 진단 카드', subtitle: '옵션마다 손볼 것만 모아 보여줍니다', steps: 6, async run(h) {
     await h.cap('진단 카드는 <b>원가 미입력 · 마진 · 재고 · 반품률 · 무판매 · 판매중지</b> 여섯 가지를 점검합니다');
     await h.spot('h2:has-text("훈프로 상품 진단 카드")', 2400, 8);
@@ -220,9 +279,9 @@ const only = process.argv.slice(2);
 for (const [view, sc] of Object.entries(scenes)) {
   if (only.length && !only.includes(view)) continue;
   await record({
-    name: `coupang-${view}-guide`, title: `정산AI · ${sc.title}`, subtitle: sc.subtitle,
-    token: fakeToken(), tokenKey: TOKEN_KEY, mocks: coupangMocks,
-    session: { 'hoonpro-coupang-view': view },
+    name: sc.name ?? `coupang-${view}-guide`, title: sc.heading ?? `정산AI · ${sc.title}`, subtitle: sc.subtitle,
+    token: fakeToken(), tokenKey: TOKEN_KEY, mocks: sc.mocks ?? coupangMocks,
+    session: { 'hoonpro-coupang-view': sc.view ?? view },
     async run(h) {
       h.steps(sc.steps);
       await h.goto('/?tab=coupang');
