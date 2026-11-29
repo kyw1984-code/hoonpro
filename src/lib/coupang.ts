@@ -711,6 +711,8 @@ export const coupangApi = {
   growthInboundDelete: (id: string) => request<{ ok: true }>('growth-inbound-delete', { method: 'POST', body: { id } }),
   /** 윙 즐겨찾기가 기록한 페이지 요청 경로(값 없음) — 서버 로그에만 남긴다 */
   /** 확장프로그램 진단 기록을 서버 로그에 남긴다 (1688 연결 진단) */
+  /** 확장프로그램 범용 읽기 — 허용된 주소에 서버 서명을 받는다 */
+  extReadSign: (body: { site: 'wing' | 'ads'; requests: Array<{ path: string; method?: string; body?: string }> }) => request<{ signed: Array<{ exp: number; sig: string }> }>('ext-read-sign', { method: 'POST', body }),
   extCapture: (body: { kind: string; found: boolean; ext: string; requests: unknown[] }) => request<{ ok: true; count: number }>('ext-capture', { method: 'POST', body }),
   wingCapture: (body: { page: string; ok: boolean; requests: unknown[] }) =>
     request<{ ok: true }>('wing-capture', { method: 'POST', body }),

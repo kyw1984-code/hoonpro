@@ -14,3 +14,8 @@ chrome.runtime.sendMessage({ type: 'status' }, r => {
 const box = document.getElementById('overlay');
 chrome.storage.local.get({ overlay: true }, v => { box.checked = v.overlay !== false; });
 box.addEventListener('change', () => chrome.storage.local.set({ overlay: box.checked }));
+
+// 범용 읽기로 무엇을 읽었는지 (경로만) 보여 준다
+chrome.storage.local.get({ readLog: [], readCount: 0, readDay: '' }, v => {
+  if (v.readLog.length) document.getElementById('readlog').textContent = '오늘 ' + (v.readDay === new Date().toISOString().slice(0, 10) ? v.readCount : 0) + '번\n' + v.readLog.join('\n');
+});
