@@ -26,6 +26,7 @@ import { WingProbe } from './components/WingProbe';
 import { AliSearchHost, openAliSearch } from './components/Sourcing/AliImageSearch';
 import { ExtInstallGuideHost } from './components/ExtInstallGuide';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { SourcingFinder } from './components/SourcingFinder';
 import { RankTracker } from './components/RankTracker';
 import { ReviewAnalyzer } from './components/ReviewAnalyzer';
@@ -648,5 +649,6 @@ function AliDeepLink({ target }: { target: { image: string; name: string } }) {
     }, 600);
     return () => clearTimeout(t);
   }, [target]);
-  return <AliSearchHost channel=":link" />;
+  // 머리줄 안에 두면 창이 머리줄 기준으로 놓여 위로 잘린다 — 화면 전체 기준으로 놓이게 body에 붙인다
+  return createPortal(<AliSearchHost channel=":link" />, document.body);
 }
