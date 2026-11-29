@@ -593,3 +593,50 @@ chrome.runtime.onConnect.addListener(port => {
     }
   });
 });
+
+// ── 윙 정산 진단 ──
+// 사람이 윙에서 로켓그로스 정산·입출고비 화면을 여는 동안, 화면이 부른 요청의 주소·항목 이름·응답 생김새만 모은다
+// (값은 모으지 않는다 — wingProbe.js). 쇼크트리 화면에서 [기록 끝내기]를 누르거나 10분이 지나면 끝난다.
+const WING_PROBE_MATCH = ['https://wing.coupang.com/*'];
+let wingRecs = null;
+chrome.runtime.onMessage.addListener(msg => {
+  if (msg && msg.type === 'wing-rec' && wingRecs && wingRecs.length < 300 && msg.rec) wingRecs.push(msg.rec);
+});
+async function wingProbeUnregister() {
+  try { await chrome.scripting.unregisterContentScripts({ ids: ['hp-wing-probe', 'hp-wing-relay'] }); } catch { /* 넣은 적이 없다 */ }
+}
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'wing-probe') return;
+  let alive = true, stop = false, started = false;
+  port.onDisconnect.addListener(() => { alive = false; });
+  port.onMessage.addListener(async msg => {
+    if (msg && msg.stop) { stop = true; return; }
+    if (started) return;
+    started = true;
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const back = port.sender && port.sender.tab ? port.sender.tab.id : null;
+    try {
+      await wingProbeUnregister();
+      wingRecs = [];
+      await chrome.scripting.registerContentScripts([
+        { id: 'hp-wing-relay', matches: WING_PROBE_MATCH, js: ['wingRelay.js'], runAt: 'document_start', allFrames: true, persistAcrossSessions: false },
+        { id: 'hp-wing-probe', matches: WING_PROBE_MATCH, js: ['wingProbe.js'], runAt: 'document_start', world: 'MAIN', allFrames: true, persistAcrossSessions: false },
+      ]);
+      await chrome.tabs.create({ url: 'https://wing.coupang.com/', active: true });
+      const until = Date.now() + 600000;
+      while (alive && !stop && Date.now() < until) {
+        await new Promise(r => setTimeout(r, 1500));
+        send({ kind: 'progress', step: '윙에서 기록하는 중… (' + wingRecs.length + '건)', count: wingRecs.length });
+      }
+      const requests = wingRecs.slice();
+      wingRecs = null;
+      await wingProbeUnregister();
+      if (back != null) { try { await chrome.tabs.update(back, { active: true }); } catch { /* 탭이 없으면 그대로 둔다 */ } }
+      send({ kind: 'done', requests });
+    } catch (e) {
+      wingRecs = null;
+      await wingProbeUnregister();
+      send({ kind: 'error', message: '윙 진단 중 오류: ' + (e && e.message ? e.message : String(e)) });
+    }
+  });
+});

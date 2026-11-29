@@ -9,6 +9,7 @@
   };
   try { document.documentElement.setAttribute('data-hoonpro-ext', VERSION); } catch (e) { /* 무시 */ }
 
+  var probes = {};
   window.addEventListener('message', function (ev) {
     if (ev.source !== window || ev.origin !== location.origin) return;
     var d = ev.data;
@@ -24,9 +25,11 @@
       } catch (e) { /* 확장이 갱신되는 중 — 답하지 않으면 화면이 '모름'으로 둔다 */ }
       return;
     }
-    if (['wing-stats', 'ad-report', 'coupang-search', 'coupang-reviews', 'coupang-autocomplete', 'wing-insight', 'ali-probe', 'ali-image-search'].indexOf(d.type) < 0) return;
+    if (d.type === 'wing-probe-stop') { var open = probes[d.requestId]; if (open) { try { open.postMessage({ stop: true }); } catch (e) { /* 이미 끝났다 */ } } return; }
+    if (['wing-probe', 'wing-stats', 'ad-report', 'coupang-search', 'coupang-reviews', 'coupang-autocomplete', 'wing-insight', 'ali-probe', 'ali-image-search'].indexOf(d.type) < 0) return;
 
     var port = chrome.runtime.connect({ name: d.type });
+    if (d.type === 'wing-probe') probes[d.requestId] = port;
     var reply = function (msg) {
       msg.hoonproExtReply = true; msg.requestId = d.requestId;
       window.postMessage(msg, location.origin);
@@ -40,7 +43,7 @@
     else if (d.type === 'coupang-reviews') port.postMessage({ urls: Array.isArray(d.urls) ? d.urls.slice(0, 6) : [], referer: String(d.referer || '').slice(0, 300) });
     else if (d.type === 'coupang-autocomplete') port.postMessage({ keywords: Array.isArray(d.keywords) ? d.keywords.slice(0, 14) : [] });
     else if (d.type === 'wing-insight') port.postMessage({});
-    else if (d.type === 'ali-probe') port.postMessage({});
+    else if (d.type === 'ali-probe' || d.type === 'wing-probe') port.postMessage({});
     else if (d.type === 'ali-image-search') port.postMessage({ imageUrl: String(d.imageUrl || '').slice(0, 600) });
     else if (d.type === 'coupang-search') port.postMessage({ keyword: String(d.keyword || '').slice(0, 100), page: Number(d.page) || 1 });
     else port.postMessage({ days: Number(d.days) || 30 });

@@ -3477,7 +3477,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // 확장프로그램 진단 기록 (1688 연결 진단 등) — 주소·항목 이름·응답 생김새뿐, 값은 오지 않는다.
         // 한 줄이 길면 로그가 잘려서 요청 하나씩 나눠 적는다.
         if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-        const list = Array.isArray(req.body?.requests) ? req.body.requests.slice(0, 120) : [];
+        const list = Array.isArray(req.body?.requests) ? req.body.requests.slice(0, 300) : [];
         const kind = String(req.body?.kind ?? '').slice(0, 240);
         console.info('ext capture —', JSON.stringify({ userId, kind, found: Boolean(req.body?.found), count: list.length, ext: String(req.body?.ext ?? '').slice(0, 20) }));
         list.forEach((r: unknown, i: number) => console.info(`ext capture ${kind} #${i + 1}`, JSON.stringify(r).slice(0, 3500)));
