@@ -134,7 +134,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000, page 
  */
 export const EXT_VIA_STORE = false;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.3.8';
+export const EXT_FILE_VERSION = '1.3.9';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -316,5 +316,29 @@ export function runCoupangAutocompleteViaExtension(keywords: string[], ms = 30_0
     const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
     window.addEventListener('message', onMsg);
     window.postMessage({ hoonproExt: true, type: 'coupang-autocomplete', requestId, keywords }, window.location.origin);
+  });
+}
+
+/** 1688 연결 진단을 할 수 있는 최소 버전 */
+export const EXT_ALI_PROBE_MIN = '1.3.9';
+
+/**
+ * 1688 연결 진단 — 확장프로그램이 1688 탭을 열고, 사람이 이미지 검색을 한 번 하는 동안 화면이 부른
+ * 요청의 주소·항목 이름·응답 생김새만 모아 온다 (값은 모으지 않는다).
+ */
+export function runAliProbeViaExtension(onProgress: (step: string) => void): Promise<{ requests: unknown[]; found: boolean }> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise((resolve, reject) => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      if (d.kind === 'progress') onProgress(String(d.step || ''));
+      else if (d.kind === 'done') { cleanup(); resolve({ requests: Array.isArray(d.requests) ? d.requests : [], found: d.found === true }); }
+      else if (d.kind === 'error') { cleanup(); reject(new Error(d.message || '확장 프로그램 오류')); }
+    };
+    const timer = setTimeout(() => { cleanup(); reject(new Error('4분 안에 끝나지 않았습니다. 다시 눌러주세요.')); }, 240_000);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'ali-probe', requestId }, window.location.origin);
   });
 }
