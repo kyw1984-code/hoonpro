@@ -528,14 +528,16 @@ chrome.runtime.onConnect.addListener(port => {
       ]);
       // 1) 사진 주소를 붙여 연다
       send({ kind: 'progress', step: '1688에서 사진으로 찾는 중…' });
-      tab = await chrome.tabs.create({ url: 'https://s.1688.com/youyuan/index.htm?tab=imageSearch&imageAddress=' + encodeURIComponent(imageUrl), active: false });
-      let got = await collect(7000);
+      // 사진 주소를 붙여 여는 길은 쓰지 않는다 — 1688은 바깥 사이트의 사진 주소로는 찾아 주지 않는다 (오류와 0건, 2026-11 확인).
+      // 이미지 검색 화면만 열어 두고 바로 사진을 올린다.
+      tab = await chrome.tabs.create({ url: 'https://s.1688.com/youyuan/index.htm?tab=imageSearch', active: false });
+      await waitLoaded(tab.id, 15000); await wait(1200);
+      let got = null;
       let mode = 'address';
+      try { const t0 = await chrome.tabs.get(tab.id); if (ALI_BLOCK.test(t0.url || '')) got = 'blocked'; } catch { got = 'closed'; }
       // 2) 안 되면 사진을 올린다
       if (got === null && alive) {
-        why.push('address0');
         mode = 'upload';
-        send({ kind: 'progress', step: '사진을 1688에 올려 다시 찾는 중…' });
         let b64 = '', mime = 'image/jpeg';
         try {
           const res = await fetch(imageUrl, { credentials: 'omit' });
