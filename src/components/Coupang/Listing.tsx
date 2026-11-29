@@ -14,6 +14,9 @@ import { explainListingError } from '../../lib/listingError';
 
 /** 대표·추가 이미지의 짧은 변 최소 크기 */
 const MAIN_IMAGE_MIN = 1000;
+/** 추천 판매가 = 원가(입출고비 제외) + 이 금액 */
+const PRICE_ADD_SINGLE = 15000;
+const PRICE_ADD_BUNDLE = 18000;
 
 /** 쿠팡 검색어(태그) 한도 — 윙과 같다: 20개, 한 개에 20자 */
 const TAG_MAX = 20;
@@ -167,6 +170,9 @@ export function Listing() {
   const [submitErr, setSubmitErr] = useState<string | null>(null);
   // 가격 도우미 — 원가·수수료율·내가 내는 배송비로 남는 돈을 어림한다
   const [cost, setCost] = useState('');
+  // 추천 판매가 = 원가 + 더할 금액(단품 15,000 · 조합 18,000), 백 원 자리는 800으로 올림. 판매가를 손으로 고치면 자동 적용을 멈춘다
+  const [bundle, setBundle] = useState<boolean | null>(null);
+  const priceManual = useRef(false);
   const [feeRate, setFeeRate] = useState('10.8');
   const [shipCost, setShipCost] = useState('3000');
   const [searchTags, setSearchTags] = useState('');
@@ -461,7 +467,7 @@ export function Listing() {
   };
   const resetForm = () => {
     setProductName(''); setBrand(''); setCategory(null); setCategoryCodeInput(''); setMeta(null); setNotices({}); setItems([emptyItem()]); setImages([]); setDetailImages([]); setSearchTags(''); setNameSuggest(null); nameAutoDone.current = false; setFilters({}); setFilterNote(null); appliedBrand.current = ''; setNoticeNote(null); setAutoStep(null); setManufacturer(''); setCertMode('none'); setCertType(''); setCertCode(''); setParallelImport(false); setAdultOnly(false); setMaxPerPerson(''); setSaleEnd(''); setTaxFree(false);
-    setDetailAuto(false); setCommonPrice(''); setCost(''); setSubmitErr(null); setOptionValues({}); setBulk({ salePrice: '', originalPrice: '', stock: '' }); setTagNote(null); setUseOptions(false); setOptionAttrs([]);
+    setDetailAuto(false); setCommonPrice(''); setCost(''); setSubmitErr(null); setBundle(null); priceManual.current = false; setOptionValues({}); setBulk({ salePrice: '', originalPrice: '', stock: '' }); setTagNote(null); setUseOptions(false); setOptionAttrs([]);
     try { localStorage.removeItem(DRAFT_KEY); } catch { /* 저장이 막힌 브라우저 */ }
   };
   // 작성하던 내용 — 처음 열 때 있으면 이어 쓸지 묻고, 쓰는 동안에는 조금씩 저장한다
@@ -595,6 +601,11 @@ export function Listing() {
     if (tagList.length > TAG_MAX) todo.push(`검색 태그는 ${TAG_MAX}개까지 (지금 ${tagList.length}개)`);
     if (tagList.some(t => t.length > TAG_LEN)) todo.push(`검색 태그 한 개는 ${TAG_LEN}자까지`);
   }
+  // 조합(세트) 상품인가 — 고르지 않았으면 상품명으로 짐작한다 (2종세트, 1+1, 3개입 …)
+  const isBundle = bundle ?? /세트|\d\s*종|\d\s*\+\s*\d|\d\s*개입|\d\s*(?:장|매|팩)\b|묶음/.test(productName);
+  const suggestedPrice = (c: number, b: boolean) => (c > 0 ? Math.ceil((c + (b ? PRICE_ADD_BUNDLE : PRICE_ADD_SINGLE) - 800) / 1000) * 1000 + 800 : 0);
+  const applyPrice = (v: string) => { setCommonPrice(v); setItems(prev => prev.map(it => ({ ...it, salePrice: v }))); setBulk(b => ({ ...b, salePrice: v })); };
+  const suggestFrom = (c: string, b: boolean, force = false) => { const sp = suggestedPrice(Number(c) || 0, b); if (sp > 0 && (force || !priceManual.current)) { priceManual.current = false; applyPrice(String(sp)); } };
   // 가격 도우미: 판매가 − 수수료(부가세 포함) − 배송비 − 원가. 유료배송이면 받은 배송비만큼 덜 낸다
   const margin = (() => {
     const price = Number(commonPrice) || Number(items[0]?.salePrice) || 0;
@@ -751,17 +762,26 @@ export function Listing() {
               <p className="text-[12px] font-semibold text-ink">{autoStep || noticeBusy || filterBusy || tagBusy ? <span className="inline-flex items-center gap-1"><Loader2 className="h-3.5 w-3.5 animate-spin" /> 사진을 보고 나머지를 채우는 중…</span> : '상품명·카테고리·옵션·고시정보·검색 태그를 자동으로 채웠습니다. 판매가만 적으면 됩니다.'}</p>
               <div className="mt-2 flex flex-wrap items-end gap-2">
                 <label className="text-[11px] text-ink-3">판매가 (모든 옵션에 적용)
-                  <input inputMode="numeric" value={commonPrice} onChange={e => { const v = e.target.value.replace(/\D/g, ''); setCommonPrice(v); setItems(prev => prev.map(it => ({ ...it, salePrice: v }))); setBulk(b => ({ ...b, salePrice: v })); }} placeholder="예: 19900" className={`${inputCls} mt-0.5 w-40 bg-paper py-2 text-right text-base font-semibold ${missing(items.some(it => !(Number(it.salePrice) > 0)))}`} />
+                  <input inputMode="numeric" value={commonPrice} onChange={e => { priceManual.current = true; applyPrice(e.target.value.replace(/\D/g, '')); }} placeholder="예: 19900" className={`${inputCls} mt-0.5 w-40 bg-paper py-2 text-right text-base font-semibold ${missing(items.some(it => !(Number(it.salePrice) > 0)))}`} />
                 </label>
-                <label className="text-[11px] text-ink-3">원가 (매입가)
-                  <input inputMode="numeric" value={cost} onChange={e => setCost(e.target.value.replace(/\D/g, ''))} placeholder="선택" className={`${inputCls} mt-0.5 w-28 bg-paper py-2 text-right`} />
+                <label className="text-[11px] text-ink-3">원가 (입출고비 제외)
+                  <input inputMode="numeric" value={cost} onChange={e => { const v = e.target.value.replace(/\D/g, ''); setCost(v); suggestFrom(v, isBundle); }} placeholder="적으면 판매가 추천" className={`${inputCls} mt-0.5 w-32 bg-paper py-2 text-right`} />
                 </label>
+                <div className="pb-2 text-[12px] text-ink">
+                  <div className="flex gap-3">
+                    <label className="inline-flex items-center gap-1"><input type="radio" name="bundle" checked={!isBundle} onChange={() => { setBundle(false); suggestFrom(cost, false); }} /> 단품 (+{PRICE_ADD_SINGLE.toLocaleString()})</label>
+                    <label className="inline-flex items-center gap-1"><input type="radio" name="bundle" checked={isBundle} onChange={() => { setBundle(true); suggestFrom(cost, true); }} /> 조합 (+{PRICE_ADD_BUNDLE.toLocaleString()})</label>
+                  </div>
+                </div>
                 <label className="text-[11px] text-ink-3">수수료율 %
                   <input inputMode="decimal" value={feeRate} onChange={e => setFeeRate(e.target.value.replace(/[^\d.]/g, ''))} className={`${inputCls} mt-0.5 w-20 bg-paper py-2 text-right`} />
                 </label>
                 <label className="text-[11px] text-ink-3">내가 내는 배송비
                   <input inputMode="numeric" value={shipCost} onChange={e => setShipCost(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 w-24 bg-paper py-2 text-right`} />
                 </label>
+                {Number(cost) > 0 && String(suggestedPrice(Number(cost), isBundle)) !== commonPrice && (
+                  <button type="button" onClick={() => suggestFrom(cost, isBundle, true)} className="mb-1 rounded-control border border-line bg-paper px-3 py-2 text-[12px] font-semibold text-ink-2 hover:border-line-strong">추천가 {suggestedPrice(Number(cost), isBundle).toLocaleString()}원 적용</button>
+                )}
                 {margin && (
                   <div className="pb-1.5 text-[12px]">
                     <p className={`font-semibold ${margin.profit >= 0 ? 'text-positive' : 'text-critical'}`}>예상 마진 {margin.profit.toLocaleString()}원 ({margin.rate}%)</p>
@@ -769,7 +789,7 @@ export function Listing() {
                   </div>
                 )}
               </div>
-              <p className="mt-1 text-[11px] text-ink-3">옵션마다 가격이 다르면 아래 표에서 고치세요. 수수료율은 카테고리마다 다릅니다(대부분 5~11%) — 윙의 수수료 안내를 확인해 고쳐 적으세요. 채워진 내용은 등록 전에 한 번 훑어보세요.</p>
+              <p className="mt-1 text-[11px] text-ink-3">추천 판매가는 원가에 단품 {PRICE_ADD_SINGLE.toLocaleString()}원 · 조합 {PRICE_ADD_BUNDLE.toLocaleString()}원을 더하고 백 원 자리를 800으로 올린 값입니다. 옵션마다 가격이 다르면 아래 표에서 고치세요. 수수료율은 카테고리마다 다릅니다(대부분 5~11%) — 윙의 수수료 안내를 확인해 고쳐 적으세요. 채워진 내용은 등록 전에 한 번 훑어보세요.</p>
             </div>
 
             {/* 옵션 · 가격 */}
