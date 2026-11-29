@@ -3,7 +3,7 @@
  * 키가 없으면 등록 화면만 보여주고, 연결된 뒤에 분석 화면들을 연다.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Link2, Loader2, RefreshCw, ShoppingBag, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Link2, Loader2, RefreshCw, ShoppingBag, Trash2 } from 'lucide-react';
 import { coupangApi, sinceText, type CoupangStatus, type SyncSummary } from '../../lib/coupang';
 import { KeySetup } from './KeySetup';
 import { ProfitDashboard } from './ProfitDashboard';
@@ -26,25 +26,30 @@ import { OrderHours } from './OrderHours';
 import { Experiments } from './Experiments';
 import { Purchases } from './Purchases';
 import { HowTo } from '../HowTo';
+import { SettlementStatement } from './SettlementStatement';
 
-type View = 'profit' | 'health' | 'hours' | 'experiments' | 'purchases' | 'settlement' | 'inventory' | 'reconcile' | 'returns' | 'inquiries' | 'rank' | 'price' | 'costs' | 'settings';
+type View = 'profit' | 'statement' | 'health' | 'hours' | 'experiments' | 'purchases' | 'settlement' | 'inventory' | 'reconcile' | 'returns' | 'coupon' | 'inquiries' | 'rank' | 'price' | 'costs' | 'settings';
 
 // feature: 관리자 [탭 표시·순서]에서 숨길 수 있는 기능 id. 숨기면 수강생에게 안 보인다.
-const VIEWS: Array<{ id: View; label: string; feature?: string }> = [
-  { id: 'profit', label: '순이익' },
-  { id: 'health', label: '훈프로 상품 진단', feature: 'coupang.health' },
-  { id: 'hours', label: '주문 시간대', feature: 'coupang.hours' },
-  { id: 'experiments', label: '변경 효과', feature: 'coupang.experiments' },
-  { id: 'purchases', label: '매입 원가', feature: 'coupang.purchases' },
-  { id: 'settlement', label: '정산 캘린더' },
-  { id: 'inventory', label: '재고 예측' },
-  { id: 'reconcile', label: '재고 대조' },
-  { id: 'returns', label: '반품 분석' },
-  { id: 'inquiries', label: '고객문의' },
-  { id: 'rank', label: '순위·매출' },
-  { id: 'price', label: '가격 관리' },
+// tool: 정산과 직접 관계없는 분석 도구 — 탭 줄에 늘어놓지 않고 [분석 도구]로 접어 둔다.
+// 정산AI는 "얼마 팔아 얼마 받고 얼마 남았나"에 집중한다. 탭이 열넷이던 때에는 그 답이 어디 있는지부터 찾아야 했다.
+const VIEWS: Array<{ id: View; label: string; feature?: string; tool?: boolean }> = [
+  { id: 'profit', label: '정산 요약' },
+  { id: 'statement', label: '정산 명세' },
+  { id: 'settlement', label: '지급 일정' },
   { id: 'costs', label: '원가 입력' },
+  { id: 'purchases', label: '매입 원가', feature: 'coupang.purchases' },
   { id: 'settings', label: '연동 설정' },
+  { id: 'returns', label: '반품 분석', tool: true },
+  { id: 'coupon', label: '쿠폰 효과', tool: true },
+  { id: 'health', label: '훈프로 상품 진단', feature: 'coupang.health', tool: true },
+  { id: 'hours', label: '주문 시간대', feature: 'coupang.hours', tool: true },
+  { id: 'experiments', label: '변경 효과', feature: 'coupang.experiments', tool: true },
+  { id: 'inventory', label: '재고 예측', tool: true },
+  { id: 'reconcile', label: '재고 대조', tool: true },
+  { id: 'rank', label: '순위·매출', tool: true },
+  { id: 'price', label: '가격 관리', tool: true },
+  { id: 'inquiries', label: '고객문의', tool: true },
 ];
 
 export function CoupangDashboard({ hiddenTabs = [], adminHidden = [] }: { hiddenTabs?: string[]; adminHidden?: string[] }) {
@@ -60,6 +65,7 @@ export function CoupangDashboard({ hiddenTabs = [], adminHidden = [] }: { hidden
       return (VIEWS.some(v => v.id === want && visible(v)) ? want : 'profit') as View;
     } catch { return 'profit'; }
   });
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   // 수집은 최대 1~2분 걸린다. 도는 동안 화면이 조용하면 멈춘 줄 알고 새로고침하거나
   // 버튼을 다시 누른다. 초를 세어 보여주면 "돌고 있다"가 눈으로 확인된다.
@@ -175,10 +181,10 @@ export function CoupangDashboard({ hiddenTabs = [], adminHidden = [] }: { hidden
       {VIEWS.length > 1 && (
         <div className="flex items-end gap-2 border-b border-line">
           <nav className="flex min-w-0 flex-1 gap-1 overflow-x-auto" aria-label="쿠팡 분석 화면">
-            {VIEWS.filter(visible).map(v => (
+            {VIEWS.filter(v => visible(v) && !v.tool).map(v => (
               <button
                 key={v.id}
-                onClick={() => setView(v.id)}
+                onClick={() => { setView(v.id); setToolsOpen(false); }}
                 aria-current={view === v.id ? 'page' : undefined}
                 className={`relative -mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-[13px] transition-all ${
                   view === v.id
@@ -190,10 +196,34 @@ export function CoupangDashboard({ hiddenTabs = [], adminHidden = [] }: { hidden
                 {v.feature && adminHidden.includes(v.feature) && <span className="ml-1.5 rounded-control border border-line px-1 py-0.5 text-[10.5px] font-semibold text-ink-3">숨김</span>}
               </button>
             ))}
+            {/* 정산과 직접 관계없는 화면들은 여기로 접는다. 그 화면을 보고 있을 때는 이름을 보여 준다 */}
+            <button
+              onClick={() => setToolsOpen(o => !o)}
+              aria-expanded={toolsOpen}
+              className={`relative -mb-px ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-3 py-2.5 text-[13px] transition-all ${
+                VIEWS.some(v => v.tool && v.id === view) ? 'border-accent font-semibold text-ink' : 'border-transparent font-medium text-ink-3 hover:text-ink'
+              }`}
+            >
+              {VIEWS.find(v => v.tool && v.id === view)?.label ?? '분석 도구'}
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${toolsOpen ? 'rotate-180' : ''}`} />
+            </button>
           </nav>
           {/* 화면마다 하는 일이 달라서 안내도 화면별로 따로 있다.
               헤더의 [사용 방법]은 정산AI 전체를 설명한다. */}
           <HowTo id={`coupang.${view}`} compact className="mb-1.5" />
+        </div>
+      )}
+
+      {toolsOpen && (
+        <div className="-mt-2 flex flex-wrap gap-1.5 rounded-panel border border-line bg-paper px-4 py-3">
+          <span className="mr-1 self-center text-[11.5px] text-ink-3">분석 도구</span>
+          {VIEWS.filter(v => visible(v) && v.tool).map(v => (
+            <button key={v.id} onClick={() => { setView(v.id); setToolsOpen(false); }}
+              className={`rounded-control border px-3 py-1.5 text-[12.5px] font-medium ${view === v.id ? 'border-accent bg-accent-soft text-accent' : 'border-line text-ink-2 hover:border-line-strong hover:text-ink'}`}>
+              {v.label}
+              {v.feature && adminHidden.includes(v.feature) && <span className="ml-1.5 text-[10.5px] text-ink-3">숨김</span>}
+            </button>
+          ))}
         </div>
       )}
 
@@ -202,9 +232,10 @@ export function CoupangDashboard({ hiddenTabs = [], adminHidden = [] }: { hidden
         <div className="flex flex-col gap-5">
           <ProfitDashboard onEditCosts={() => setView('costs')} />
           <MonthlyProfit />
-          <CouponEffect days={90} />
         </div>
       )}
+      {view === 'statement' && <SettlementStatement onEditCosts={() => setView('costs')} onGoSchedule={() => setView('settlement')} />}
+      {view === 'coupon' && <CouponEffect days={90} />}
       {view === 'settlement' && (
         <div className="flex flex-col gap-5">
           <SettlementCalendar />
