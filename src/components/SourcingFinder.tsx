@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getToken } from '../lib/auth';
+import { AliFindButton, AliSearchHost } from './Sourcing/AliImageSearch';
 import { sortByRelevance } from '../lib/keywordRelevance';
 import { ReviewSummaryView, SaveReviewButton, safeJson } from './ReviewAnalyzer';
 import { SaveToWorksButton } from './SaveToWorks';
@@ -693,6 +694,8 @@ export function SourcingFinder() {
   // ─── 렌더 ───────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-ground text-ink">
+      {/* 사진으로 1688 상품 찾기 — 결과 창 */}
+      <AliSearchHost />
       {/* 1688 소싱처(중달이) 팝업 — 추천인 코드 복사 + 이동 */}
       <AnimatePresence>
         {referralModal && (
@@ -1439,7 +1442,8 @@ export function SourcingFinder() {
                         <div key={product.productId}
                           className="group bg-paper rounded-card border border-line overflow-hidden flex flex-col">
                           <a href={product.productUrl} target="_blank" rel="noopener noreferrer"
-                            className="relative aspect-square overflow-hidden bg-paper-2 cursor-pointer block">
+                            className="group/ali relative aspect-square overflow-hidden bg-paper-2 cursor-pointer block">
+                            <AliFindButton image={product.productImage} name={product.productName} price={product.productPrice} />
                             {product.productImage
                               ? <img src={product.productImage} alt={product.productName} loading="lazy"
                                   className="w-full h-full object-cover transition-transform group-hover:scale-110" />

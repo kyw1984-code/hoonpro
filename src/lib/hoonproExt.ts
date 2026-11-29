@@ -134,7 +134,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000, page 
  */
 export const EXT_VIA_STORE = false;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.3.9';
+export const EXT_FILE_VERSION = '1.4.0';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -340,5 +340,55 @@ export function runAliProbeViaExtension(onProgress: (step: string) => void): Pro
     const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
     window.addEventListener('message', onMsg);
     window.postMessage({ hoonproExt: true, type: 'ali-probe', requestId }, window.location.origin);
+  });
+}
+
+/** 사진으로 1688 상품을 찾을 수 있는 최소 버전 */
+export const EXT_ALI_SEARCH_MIN = '1.4.0';
+
+export interface AliItem { id: string; title: string; image: string; price: string; company: string; sold: string; moq: string; location: string }
+
+// 1688도 짧은 사이에 여러 번 부르면 확인(슬라이드) 화면을 띄운다 — 이 브라우저에서 간격과 하루 횟수를 지킨다
+const ALI_GUARD_KEY = 'hoonpro_ali_guard';
+const ALI_GAP_MS = 8_000;
+const ALI_DAILY_MAX = 40;
+export function aliSearchHold(): string | null {
+  try {
+    const g = JSON.parse(localStorage.getItem(ALI_GUARD_KEY) || '{}');
+    const day = new Date().toISOString().slice(0, 10);
+    if (g.lastAt && Date.now() - g.lastAt < ALI_GAP_MS) return '방금 찾았습니다. 몇 초 뒤에 다시 눌러 주세요.';
+    if (g.day === day && (g.count || 0) >= ALI_DAILY_MAX) return `1688 찾기는 하루 ${ALI_DAILY_MAX}번까지입니다 (1688이 막지 않게 아껴 씁니다).`;
+    return null;
+  } catch { return null; }
+}
+function aliSearchUsed(): void {
+  try {
+    const g = JSON.parse(localStorage.getItem(ALI_GUARD_KEY) || '{}');
+    const day = new Date().toISOString().slice(0, 10);
+    localStorage.setItem(ALI_GUARD_KEY, JSON.stringify({ lastAt: Date.now(), day, count: (g.day === day ? g.count || 0 : 0) + 1 }));
+  } catch { /* 저장이 막힌 브라우저 */ }
+}
+
+/**
+ * 상품 사진으로 1688에서 같은·비슷한 상품을 찾는다 (확장프로그램이 내 크롬으로 1688에 직접 묻는다).
+ * diag는 1688 화면이 부른 요청의 생김새(값 없음) — 못 읽었을 때 고치는 단서다.
+ */
+export function runAliImageSearchViaExtension(imageUrl: string, onProgress: (step: string) => void): Promise<{ items: AliItem[]; mode: string; reason: string; message: string; blocked: boolean; diag: unknown[] }> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  aliSearchUsed();
+  return new Promise(resolve => {
+    const end = (v: { items: AliItem[]; mode: string; reason: string; message: string; blocked: boolean; diag: unknown[] }) => { cleanup(); resolve(v); };
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      const diag = Array.isArray(d.diag) ? d.diag : [];
+      if (d.kind === 'progress') onProgress(String(d.step || ''));
+      else if (d.kind === 'done') end({ items: Array.isArray(d.items) ? d.items : [], mode: String(d.mode || ''), reason: String(d.reason || ''), message: '', blocked: false, diag });
+      else if (d.kind === 'error') end({ items: [], mode: '', reason: String(d.reason || 'error'), message: String(d.message || '1688에서 찾지 못했습니다.'), blocked: d.reason0 === 'blocked', diag });
+    };
+    const timer = setTimeout(() => end({ items: [], mode: '', reason: 'page-timeout', message: '1688이 응답하지 않습니다. 잠시 후 다시 눌러 주세요.', blocked: false, diag: [] }), 90_000);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type: 'ali-image-search', requestId, imageUrl }, window.location.origin);
   });
 }

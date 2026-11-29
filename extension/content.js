@@ -24,7 +24,7 @@
       } catch (e) { /* 확장이 갱신되는 중 — 답하지 않으면 화면이 '모름'으로 둔다 */ }
       return;
     }
-    if (['wing-stats', 'ad-report', 'coupang-search', 'coupang-reviews', 'coupang-autocomplete', 'wing-insight', 'ali-probe'].indexOf(d.type) < 0) return;
+    if (['wing-stats', 'ad-report', 'coupang-search', 'coupang-reviews', 'coupang-autocomplete', 'wing-insight', 'ali-probe', 'ali-image-search'].indexOf(d.type) < 0) return;
 
     var port = chrome.runtime.connect({ name: d.type });
     var reply = function (msg) {
@@ -41,6 +41,7 @@
     else if (d.type === 'coupang-autocomplete') port.postMessage({ keywords: Array.isArray(d.keywords) ? d.keywords.slice(0, 14) : [] });
     else if (d.type === 'wing-insight') port.postMessage({});
     else if (d.type === 'ali-probe') port.postMessage({});
+    else if (d.type === 'ali-image-search') port.postMessage({ imageUrl: String(d.imageUrl || '').slice(0, 600) });
     else if (d.type === 'coupang-search') port.postMessage({ keyword: String(d.keyword || '').slice(0, 100), page: Number(d.page) || 1 });
     else port.postMessage({ days: Number(d.days) || 30 });
   });
