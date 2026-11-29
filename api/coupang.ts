@@ -2841,6 +2841,69 @@ function syncInProgress(acc: { sync_started_at?: string | null }): boolean {
   return Number.isFinite(t) && Date.now() - t < SYNC_LOCK_MS;
 }
 
+// ── 윙 실제 청구액 (확장프로그램이 윙 로켓그로스 정산 화면에서 읽어 온 기간 합계) ──
+// 윙이 준 합계에서 쓰는 항목만 숫자로 골라 둔다. 로그인된 윙 계정이 연결한 쿠팡 계정과 다르면 받지 않는다.
+const WING_ACTUAL_KEYS = ['totalSalesAmount', 'totalRefundedSalesAmount', 'totalDeductionAmount', 'totalWarehousingFeeAmount', 'totalFulfillmentFeeAmount', 'totalStorageFeeAmount', 'totalBarcodeLabelingFeeAmount', 'totalContainerUnloadingFeeAmount', 'totalCreturnGradingFeeAmount', 'totalVreturnHandlingFeeAmount', 'totalVreturnShippingFeeAmount', 'totalCfsVatAmount', 'totalCfsAmountWithVat', 'totalTakeRateAmountWithVat', 'totalAdDeduction', 'totalInventoryCompensationAmount', 'profitAmount'] as const;
+async function handleWingActual(userId: string, req: VercelRequest, res: VercelResponse) {
+  if (!supabase) return res.status(500).json({ error: 'DB 미설정' });
+  const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+  if (req.method === 'GET') {
+    const from = day(req.query.from), to = day(req.query.to);
+    if (!from || !to) return res.status(400).json({ error: '기간이 없습니다.' });
+    const { data } = await supabase.from('coupang_wing_actuals').select('vendor_id, totals, fetched_at').eq('user_id', userId).eq('period_from', from).eq('period_to', to).maybeSingle();
+    return res.status(200).json({ actual: data ? { totals: data.totals, fetchedAt: data.fetched_at } : null });
+  }
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  const from = day(req.body?.from), to = day(req.body?.to);
+  const raw = req.body?.raw && typeof req.body.raw === 'object' ? req.body.raw : null;
+  if (!from || !to || from > to || !raw) return res.status(400).json({ error: '받은 값이 올바르지 않습니다.' });
+  const acc = await loadAccount(userId);
+  if (!acc) return res.status(400).json({ error: '쿠팡 계정을 먼저 연결해 주세요.' });
+  const wingVendor = String(req.body?.vendorId ?? '').trim();
+  // 업체코드는 화면이 윙의 다른 응답에서 읽어 보낸다. 못 읽었으면 받지 않는다 — 다른 계정의 숫자가 섞이면 안 된다
+  if (!wingVendor) return res.status(422).json({ error: '윙에 로그인된 계정을 확인하지 못했습니다. 윙을 새로고침한 뒤 다시 눌러 주세요.' });
+  if (wingVendor !== acc.vendor_id) return res.status(409).json({ error: '지금 크롬에 로그인된 윙 계정이 쇼크트리에 연결한 쿠팡 계정과 다릅니다. 같은 계정으로 윙에 로그인한 뒤 다시 눌러 주세요.' });
+  const detail = raw.profitStatusDeductionDetail && typeof raw.profitStatusDeductionDetail === 'object' ? raw.profitStatusDeductionDetail : {};
+  const totals: Record<string, number> = {};
+  for (const k of WING_ACTUAL_KEYS) {
+    const v = Number((detail as any)[k] ?? (raw as any)[k]);
+    if (Number.isFinite(v)) totals[k] = v;
+  }
+  // 모르는 항목이 있으면 이름만 남긴다 (값 없음) — 쿠팡이 항목을 바꾸면 알 수 있게
+  console.info('wing actual —', JSON.stringify({ userId, from, to, vendorMatch: wingVendor ? true : 'unknown', kept: Object.keys(totals).length, keys: Object.keys(detail).slice(0, 40) }));
+  if (Object.keys(totals).length === 0) return res.status(422).json({ error: '윙이 준 값에서 청구액을 찾지 못했습니다.' });
+  const fetchedAt = new Date().toISOString();
+  const { error } = await supabase.from('coupang_wing_actuals').upsert({ user_id: userId, period_from: from, period_to: to, vendor_id: acc.vendor_id, totals, fetched_at: fetchedAt });
+  if (error) return res.status(500).json({ error: '저장하지 못했습니다.' });
+  return res.status(200).json({ actual: { totals, fetchedAt } });
+}
+
+// 윙이 만들어 준 입출고/배송비 리포트(엑셀)의 생김새를 본다 — 시트 이름·머리글·줄 수만 남기고 내용은 저장하지 않는다.
+// 상품별 실제 청구액을 넣으려면 이 파일의 칸 이름을 먼저 알아야 한다.
+async function handleWingReportInspect(userId: string, req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  let u: URL;
+  try { u = new URL(String(req.body?.url ?? '')); } catch { return res.status(400).json({ error: '주소가 올바르지 않습니다.' }); }
+  // 쿠팡 정산 리포트 보관함의 주소만 받는다 (다른 주소를 서버가 대신 읽게 하지 않는다)
+  if (u.protocol !== 'https:' || u.hostname !== 'rfm-common-prod.s3.ap-northeast-2.amazonaws.com' || !u.pathname.startsWith('/settlements/seller-report-download') || !/\.xlsx$/i.test(u.pathname)) return res.status(400).json({ error: '쿠팡 정산 리포트 주소가 아닙니다.' });
+  const r = await fetch(u.toString(), { redirect: 'error' });
+  if (!r.ok) return res.status(502).json({ error: `리포트 파일을 받지 못했습니다 (${r.status}).` });
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 20_000_000) return res.status(413).json({ error: '리포트 파일이 너무 큽니다.' });
+  const wb = XLSX.read(buf, { type: 'buffer' });
+  // 이름표로 보이는 칸만 글자로 남긴다 (짧고 긴 숫자가 없는 것). 나머지는 자료형만
+  const cell = (v: unknown) => (typeof v === 'string' ? (v.length <= 30 && !/\d{4,}/.test(v) ? v.trim() : `s${v.length}`) : v == null || v === '' ? '' : typeof v);
+  const sheets = wb.SheetNames.slice(0, 8).map(name => {
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '', blankrows: false });
+    // 머리글 줄 — 글자 칸이 가장 많은 앞쪽 줄
+    let head = 0, best = -1;
+    rows.slice(0, 15).forEach((row, i) => { const n = (row as unknown[]).filter(c => typeof c === 'string' && c.trim()).length; if (n > best) { best = n; head = i; } });
+    return { name: name.slice(0, 40), rows: rows.length, headRow: head, header: ((rows[head] as unknown[]) ?? []).slice(0, 60).map(cell), sample: ((rows[head + 1] as unknown[]) ?? []).slice(0, 60).map(c => (typeof c === 'string' ? `s${c.length}` : c === '' || c == null ? '' : typeof c)) };
+  });
+  console.info('wing report inspect —', JSON.stringify({ userId, bytes: buf.length, sheets }).slice(0, 7000));
+  return res.status(200).json({ ok: true, sheets: sheets.map(s => ({ name: s.name, rows: s.rows, columns: s.header.length })) });
+}
+
 async function loadAccount(userId: string): Promise<AccountRow | null> {
   if (!supabase) return null;
   const { data } = await supabase.from('coupang_accounts').select('*').eq('user_id', userId).maybeSingle();
@@ -3486,6 +3549,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const secret = process.env.EXT_READ_SIGN_SEED || process.env.BILLING_ENC_KEY || process.env.JWT_SECRET!;
         return res.status(200).json({ signed: asks.map((q: any) => signRead(secret, site, { path: String(q.path), method: String(q.method || 'GET'), body: typeof q.body === 'string' ? q.body : '' })) });
       }
+      case 'wing-actual': return await handleWingActual(userId, req, res);
+      case 'wing-report-inspect': return await handleWingReportInspect(userId, req, res);
       case 'ext-capture': {
         // 확장프로그램 진단 기록 (1688 연결 진단 등) — 주소·항목 이름·응답 생김새뿐, 값은 오지 않는다.
         // 한 줄이 길면 로그가 잘려서 요청 하나씩 나눠 적는다.
