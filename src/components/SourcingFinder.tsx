@@ -116,6 +116,9 @@ interface Market {
 
 // ─── 공통 헬퍼 ────────────────────────────────────────────────────────────────
 
+/** 쿠팡 분석에서 검색 결과 2쪽까지 읽을지 — 지금은 1쪽만 본다 */
+const SECOND_PAGE = false;
+
 const authHeaders = (): Record<string, string> => {
   const token = getToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -454,8 +457,9 @@ export function SourcingFinder() {
     setProdError(null);
     setTimeout(() => productsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
     try {
-      // pages=2: 확장프로그램이 2쪽을 읽어 둔 것이 있으면 함께 받는다
-      const params = new URLSearchParams({ type: 'products', keyword: kw, pages: '2' });
+      const params = new URLSearchParams({ type: 'products', keyword: kw });
+      // 2쪽까지 넓혀 보는 기능은 꺼 둔다 (1쪽 상품 수 유지) — 켜려면 SECOND_PAGE를 true로
+      if (SECOND_PAGE) params.set('pages', '2');
       if (volume > 0) params.set('volume', String(volume));
       // 확장프로그램(1.2.0+)이 있으면 내 크롬으로 쿠팡 검색 화면을 읽어 보낸다 — 빠르고 차단이 거의 없다.
       // 서버에 최근 결과가 있으면 그걸 쓰고, 확장이 못 읽으면 예전처럼 서버가 수집한다.
@@ -503,7 +507,7 @@ export function SourcingFinder() {
         window.dispatchEvent(new CustomEvent('usage-updated', { detail: { remaining: data.remaining } }));
       }
       // 1쪽(36개)만 받았으면 2쪽을 뒤에서 이어 읽는다 — 화면은 먼저 보여 주고, 오면 72개쯤으로 넓힌다
-      if (data.pages !== 2 && data.servedFrom !== 'stale' && (data.products?.length ?? 0) >= 20 && coupangPagesOk() && !coupangExtHold(true)) {
+      if (SECOND_PAGE && data.pages !== 2 && data.servedFrom !== 'stale' && (data.products?.length ?? 0) >= 20 && coupangPagesOk() && !coupangExtHold(true)) {
         void loadSecondPage(kw, `/api/sourcing?${params.toString()}`);
       }
     } catch (e: any) {

@@ -10,6 +10,10 @@ import { Check, Loader2, Plus, RefreshCw, Save, Search, Sparkles, Trash2, Upload
 import { coupangApi, type ListingMeta, type ListingPlace, type ListingReturnPlace, type ListingRow, type ListingSettings } from '../../lib/coupang';
 import { getUser } from '../../lib/auth';
 import { coupangTagsFromName } from '../../lib/tagSuggest';
+import { explainListingError } from '../../lib/listingError';
+
+/** 대표·추가 이미지의 짧은 변 최소 크기 */
+const MAIN_IMAGE_MIN = 1000;
 
 /** 쿠팡 검색어(태그) 한도 — 윙과 같다: 20개, 한 개에 20자 */
 const TAG_MAX = 20;
@@ -28,8 +32,11 @@ interface ItemRow { id: string; attributes: Record<string, string>; salePrice: s
 const uid = () => Math.random().toString(36).slice(2, 10);
 const emptyItem = (): ItemRow => ({ id: uid(), attributes: {}, salePrice: '', originalPrice: '', stock: '100' });
 
-/** 파일 → 긴 변 1500px JPEG data URL. 쿠팡은 10MB·가로 500px 이상을 요구하고, 원본 그대로면 업로드가 느리다 */
-const fileToDataUrl = (file: File): Promise<string> => new Promise((resolve, reject) => {
+/**
+ * 파일 → JPEG data URL (긴 변 1500px까지 줄인다 — 원본 그대로면 업로드가 느리다).
+ * square면 흰 바탕을 덧대 정사각형으로 맞춘다. 원본 크기(w·h)도 함께 돌려준다.
+ */
+const fileToDataUrl = (file: File, square = false): Promise<{ data: string; w: number; h: number; padded: boolean }> => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onerror = () => reject(new Error('읽기 실패'));
   reader.onload = () => {
@@ -37,32 +44,43 @@ const fileToDataUrl = (file: File): Promise<string> => new Promise((resolve, rej
     img.onload = () => {
       const max = 1500;
       const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+      const padded = square && Math.abs(img.width - img.height) / Math.max(img.width, img.height) > 0.01;
+      const side = Math.max(w, h);
       const c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/jpeg', 0.92));
+      c.width = padded ? side : w; c.height = padded ? side : h;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, padded ? Math.round((side - w) / 2) : 0, padded ? Math.round((side - h) / 2) : 0, w, h);
+      resolve({ data: c.toDataURL('image/jpeg', 0.92), w: img.width, h: img.height, padded });
     };
-    img.onerror = () => resolve(String(reader.result));
+    img.onerror = () => resolve({ data: String(reader.result), w: 0, h: 0, padded: false });
     img.src = String(reader.result);
   };
   reader.readAsDataURL(file);
 });
 
-function ImagePicker({ label, hint, urls, onChange, max, required = false }: { label: string; hint: string; urls: string[]; onChange: (u: string[]) => void; max: number; required?: boolean }) {
+function ImagePicker({ label, hint, urls, onChange, max, required = false, main = false }: { label: string; hint: string; urls: string[]; onChange: (u: string[]) => void; max: number; required?: boolean; /** 대표·추가 이미지 — 올릴 때 크기를 검사하고 정사각형으로 맞춘다 */ main?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [warn, setWarn] = useState<string[]>([]);
   const add = async (files: FileList | null) => {
     if (!files) return;
     setBusy(true);
     try {
       const picked = Array.from(files).filter(f => f.type.startsWith('image/')).slice(0, Math.max(0, max - urls.length));
       const out: string[] = [];
+      const notes: string[] = [];
       for (const f of picked) {
-        const data = await fileToDataUrl(f);
-        const { url } = await coupangApi.listingUpload(data);
+        const img = await fileToDataUrl(f, main);
+        // 쿠팡은 작은 대표 이미지를 반려한다 — 올리기 전에 걸러 승인에서 떨어지는 일을 막는다
+        if (main && img.w > 0 && Math.min(img.w, img.h) < MAIN_IMAGE_MIN) { notes.push(`${f.name}: ${img.w}×${img.h}px — 짧은 변이 ${MAIN_IMAGE_MIN}px보다 작아 올리지 않았습니다.`); continue; }
+        if (img.padded) notes.push(`${f.name}: 정사각형이 아니어서(${img.w}×${img.h}) 흰 바탕을 덧대 정사각형으로 맞췄습니다.`);
+        const { url } = await coupangApi.listingUpload(img.data);
         out.push(url);
       }
-      onChange([...urls, ...out]);
+      setWarn(notes);
+      if (out.length > 0) onChange([...urls, ...out]);
     } catch (e: any) {
       alert(e?.message || '업로드 실패');
     } finally {
@@ -90,6 +108,7 @@ function ImagePicker({ label, hint, urls, onChange, max, required = false }: { l
         )}
         <input ref={ref} type="file" accept="image/*" multiple className="hidden" onChange={e => void add(e.target.files)} />
       </div>
+      {warn.length > 0 && <ul className="mt-1 space-y-0.5 text-[11px] text-caution">{warn.map(w => <li key={w}>{w}</li>)}</ul>}
     </div>
   );
 }
@@ -145,6 +164,11 @@ export function Listing() {
   // 상세페이지 이미지를 따로 올리지 않아 대표·추가 이미지로 대신 채워 둔 상태인가
   const [detailAuto, setDetailAuto] = useState(false);
   const [commonPrice, setCommonPrice] = useState('');
+  const [submitErr, setSubmitErr] = useState<string | null>(null);
+  // 가격 도우미 — 원가·수수료율·내가 내는 배송비로 남는 돈을 어림한다
+  const [cost, setCost] = useState('');
+  const [feeRate, setFeeRate] = useState('10.8');
+  const [shipCost, setShipCost] = useState('3000');
   const [searchTags, setSearchTags] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // 상품 주요 정보 (윙의 같은 이름 구간) — 기본값은 윙 기본값과 같다
@@ -221,20 +245,22 @@ export function Listing() {
     try { await coupangApi.listingSettingsSave(settings); setShowSettings(false); } catch (e: any) { alert(e?.message || '저장 실패'); } finally { setSettingsSaving(false); }
   };
 
-  /** 고시정보 기본값 — 의류 기준. 항목 이름에 맞춰 채우고, 모르는 것은 "상세페이지 참조"(윙의 체크박스와 같은 뜻) */
+  /** 고시정보 기본값. 세탁법 같은 의류 전용 값은 의류 고시일 때만 쓴다. 항목 이름에 맞춰 채우고, 모르는 것은 "상세페이지 참조"(윙의 체크박스와 같은 뜻) */
   const defaultNotices = (m: ListingMeta, f: Record<string, string> = filters): Record<string, string> => {
     const now = new Date();
     const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const out: Record<string, string> = {};
     for (const n of m.notices) for (const d of n.details) {
       const name = d.name;
+      const clothing = /의류|패션|섬유|신발|가방/.test(n.name);
       let v = '상세페이지 참조';
       if (/소재/.test(name)) v = f['소재'] || f['상하의류 소재'] || '상세페이지 참조';
       else if (/^색상/.test(name)) v = '상세페이지 참조';
       else if (/치수|사이즈/.test(name)) v = '상세페이지 참조';
       else if (/제조자|수입자/.test(name)) v = manufacturer.trim() || brand.trim() || '상세페이지 참조';
       else if (/제조국/.test(name)) v = '상세페이지 참조';
-      else if (/세탁|취급/.test(name)) v = '세탁기 울코스 또는 손세탁, 표백제 사용 금지, 그늘에서 건조';
+      else if (/세탁/.test(name) || (clothing && /취급/.test(name))) v = '세탁기 울코스 또는 손세탁, 표백제 사용 금지, 그늘에서 건조';
+      else if (/소비자\s*상담|상담\s*전화|전화번호/.test(name)) v = settings.afterServicePhone || '상세페이지 참조';
       else if (/제조연월|제조년월|제조일/.test(name)) v = ym;
       else if (/품질보증/.test(name)) v = '제품 이상 시 공정거래위원회 고시 소비자분쟁해결기준에 의거 보상합니다.';
       else if (/A\/S|AS|책임자/.test(name)) v = settings.afterServicePhone ? `판매자 ${settings.afterServicePhone}` : '상세페이지 참조';
@@ -306,7 +332,7 @@ export function Listing() {
         });
         optionNote = ` 옵션 ${colors.length ? `색상 ${colors.length}` : ''}${colors.length && sizes.length ? ' × ' : ''}${sizes.length ? `사이즈 ${sizes.length}` : ''}도 채웠습니다 — 판매가·재고만 적으세요.`;
       }
-      setNoticeNote(`상세페이지에서 ${r.filled}/${r.total}개 항목을 읽어 채웠습니다.${optionNote} 나머지는 의류 기본값입니다.`);
+      setNoticeNote(`상세페이지에서 ${r.filled}/${r.total}개 항목을 읽어 채웠습니다.${optionNote} 나머지는 기본값(상세페이지 참조)입니다.`);
     } catch (e: any) {
       setNoticeNote(e?.message || '상세페이지 분석에 실패했습니다.');
     } finally {
@@ -435,7 +461,7 @@ export function Listing() {
   };
   const resetForm = () => {
     setProductName(''); setBrand(''); setCategory(null); setCategoryCodeInput(''); setMeta(null); setNotices({}); setItems([emptyItem()]); setImages([]); setDetailImages([]); setSearchTags(''); setNameSuggest(null); nameAutoDone.current = false; setFilters({}); setFilterNote(null); appliedBrand.current = ''; setNoticeNote(null); setAutoStep(null); setManufacturer(''); setCertMode('none'); setCertType(''); setCertCode(''); setParallelImport(false); setAdultOnly(false); setMaxPerPerson(''); setSaleEnd(''); setTaxFree(false);
-    setDetailAuto(false); setCommonPrice(''); setOptionValues({}); setBulk({ salePrice: '', originalPrice: '', stock: '' }); setTagNote(null); setUseOptions(false); setOptionAttrs([]);
+    setDetailAuto(false); setCommonPrice(''); setCost(''); setSubmitErr(null); setOptionValues({}); setBulk({ salePrice: '', originalPrice: '', stock: '' }); setTagNote(null); setUseOptions(false); setOptionAttrs([]);
     try { localStorage.removeItem(DRAFT_KEY); } catch { /* 저장이 막힌 브라우저 */ }
   };
   // 작성하던 내용 — 처음 열 때 있으면 이어 쓸지 묻고, 쓰는 동안에는 조금씩 저장한다
@@ -496,6 +522,7 @@ export function Listing() {
   const submit = async (requestApproval = true) => {
     if (submitting || !category || !returnPlace || todo.length > 0) return;
     setSubmitting(true);
+    setSubmitErr(null);
     try {
       const body = {
         productName: productName.trim(),
@@ -539,7 +566,7 @@ export function Listing() {
       resetForm();
       void loadRows();
     } catch (e: any) {
-      alert(e?.message || '등록 실패');
+      setSubmitErr(e?.message || '등록 실패');
       void loadRows();
     } finally {
       setSubmitting(false);
@@ -568,6 +595,15 @@ export function Listing() {
     if (tagList.length > TAG_MAX) todo.push(`검색 태그는 ${TAG_MAX}개까지 (지금 ${tagList.length}개)`);
     if (tagList.some(t => t.length > TAG_LEN)) todo.push(`검색 태그 한 개는 ${TAG_LEN}자까지`);
   }
+  // 가격 도우미: 판매가 − 수수료(부가세 포함) − 배송비 − 원가. 유료배송이면 받은 배송비만큼 덜 낸다
+  const margin = (() => {
+    const price = Number(commonPrice) || Number(items[0]?.salePrice) || 0;
+    if (!(price > 0) || !(Number(cost) > 0)) return null;
+    const fee = Math.round(price * (Number(feeRate) || 0) / 100 * 1.1);
+    const ship = Math.max(0, (Number(shipCost) || 0) - (deliveryType === 'NOT_FREE' ? Number(deliveryCharge) || 0 : 0));
+    const profit = price - fee - ship - Number(cost);
+    return { fee, ship, profit, rate: Math.round(profit / price * 1000) / 10 };
+  })();
   // 어디까지 왔는지 — 윙의 등록 순서와 같은 다섯 걸음
   const steps: Array<[string, boolean]> = [
     ['사진', images.length > 0],
@@ -667,7 +703,7 @@ export function Listing() {
             </li>
           ))}
         </ol>
-        <ImagePicker required label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 사진만 올리면 상품명 → 카테고리 → 옵션 → 고시정보 → 검색 태그 20개까지 자동으로 채웁니다. 판매가만 적으면 등록할 수 있습니다. 정사각형 500px 이상, 글자·테두리 없는 것이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
+        <ImagePicker required main label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 사진만 올리면 상품명 → 카테고리 → 옵션 → 고시정보 → 검색 태그 20개까지 자동으로 채웁니다. 판매가만 적으면 등록할 수 있습니다. 정사각형 1000px 이상만 올라갑니다(정사각형이 아니면 흰 바탕을 덧대 맞춥니다). 글자·테두리·워터마크가 없는 사진이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
         {/* 브랜드를 상품명보다 먼저 — 상품명 맨 앞에 브랜드가 들어가므로 먼저 적어야 자동 생성에 반영된다 */}
         <div className="md:w-72"><label className={labelCls}>브랜드</label><input value={brand} onChange={e => changeBrand(e.target.value)} placeholder="없으면 비워도 됩니다 (상품명 맨 앞에 자동으로 들어갑니다)" className={inputCls} /></div>
         <div>
@@ -717,8 +753,23 @@ export function Listing() {
                 <label className="text-[11px] text-ink-3">판매가 (모든 옵션에 적용)
                   <input inputMode="numeric" value={commonPrice} onChange={e => { const v = e.target.value.replace(/\D/g, ''); setCommonPrice(v); setItems(prev => prev.map(it => ({ ...it, salePrice: v }))); setBulk(b => ({ ...b, salePrice: v })); }} placeholder="예: 19900" className={`${inputCls} mt-0.5 w-40 bg-paper py-2 text-right text-base font-semibold ${missing(items.some(it => !(Number(it.salePrice) > 0)))}`} />
                 </label>
-                <p className="pb-2 text-[11px] text-ink-3">옵션마다 가격이 다르면 아래 표에서 고치세요. 채워진 내용은 등록 전에 한 번 훑어보세요.</p>
+                <label className="text-[11px] text-ink-3">원가 (매입가)
+                  <input inputMode="numeric" value={cost} onChange={e => setCost(e.target.value.replace(/\D/g, ''))} placeholder="선택" className={`${inputCls} mt-0.5 w-28 bg-paper py-2 text-right`} />
+                </label>
+                <label className="text-[11px] text-ink-3">수수료율 %
+                  <input inputMode="decimal" value={feeRate} onChange={e => setFeeRate(e.target.value.replace(/[^\d.]/g, ''))} className={`${inputCls} mt-0.5 w-20 bg-paper py-2 text-right`} />
+                </label>
+                <label className="text-[11px] text-ink-3">내가 내는 배송비
+                  <input inputMode="numeric" value={shipCost} onChange={e => setShipCost(e.target.value.replace(/\D/g, ''))} className={`${inputCls} mt-0.5 w-24 bg-paper py-2 text-right`} />
+                </label>
+                {margin && (
+                  <div className="pb-1.5 text-[12px]">
+                    <p className={`font-semibold ${margin.profit >= 0 ? 'text-positive' : 'text-critical'}`}>예상 마진 {margin.profit.toLocaleString()}원 ({margin.rate}%)</p>
+                    <p className="text-[11px] text-ink-3">수수료 {margin.fee.toLocaleString()}원(부가세 포함) · 배송 {margin.ship.toLocaleString()}원</p>
+                  </div>
+                )}
               </div>
+              <p className="mt-1 text-[11px] text-ink-3">옵션마다 가격이 다르면 아래 표에서 고치세요. 수수료율은 카테고리마다 다릅니다(대부분 5~11%) — 윙의 수수료 안내를 확인해 고쳐 적으세요. 채워진 내용은 등록 전에 한 번 훑어보세요.</p>
             </div>
 
             {/* 옵션 · 가격 */}
@@ -897,7 +948,7 @@ export function Listing() {
             {noticeList.length > 0 && (
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <p className={`${labelCls} mb-0`}>상품정보 제공고시 <span className="font-normal text-ink-3">(상세페이지에서 읽은 값 + 의류 기준 기본값)</span></p>
+                  <p className={`${labelCls} mb-0`}>상품정보 제공고시 <span className="font-normal text-ink-3">(상세페이지에서 읽은 값 + 기본값 · 모르는 칸은 "상세페이지 참조")</span></p>
                   <button type="button" onClick={() => void fillNotices()} disabled={noticeBusy || detailImages.length === 0} title={detailImages.length === 0 ? '상세페이지 이미지를 먼저 올리세요' : ''}
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-2 hover:text-ink disabled:opacity-50">
                     {noticeBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} 상세페이지로 다시 채우기
@@ -937,6 +988,13 @@ export function Listing() {
               ) : (
                 <p className="inline-flex items-center gap-1 text-[12px] font-semibold text-positive"><Check className="h-3.5 w-3.5" /> 필수 항목을 모두 채웠습니다.</p>
               )}
+              {submitErr && (
+                <div className="rounded-control border border-critical/40 bg-critical-soft px-3 py-2">
+                  <p className="text-[12px] font-semibold text-critical">등록하지 못했습니다. 적은 내용은 그대로 남아 있습니다.</p>
+                  {explainListingError(submitErr).length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[12px] text-ink">{explainListingError(submitErr).map(t => <li key={t}>{t}</li>)}</ul>}
+                  <p className="mt-1 whitespace-pre-wrap break-words text-[11px] text-ink-3">쿠팡 원문: {submitErr.slice(0, 600)}</p>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[12px] text-ink-3">등록 요청 후 쿠팡 승인에 보통 몇 시간~하루가 걸립니다. 판매자 배송(윙) 상품으로 등록됩니다.</p>
                 <div className="flex shrink-0 gap-2">
@@ -971,7 +1029,8 @@ export function Listing() {
                     <td className="px-3 py-2 font-mono text-[12px] text-ink-2">{r.sellerProductId ?? '—'}</td>
                     <td className="px-3 py-2">
                       <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${/반려|실패|거부/.test(r.status ?? '') ? 'border-critical/35 bg-critical-soft text-critical' : /승인완료|판매중/.test(r.status ?? '') ? 'border-positive/35 bg-positive-soft text-positive' : 'border-line-strong bg-paper-2 text-ink-2'}`}>{r.status ?? '—'}</span>
-                      {r.error && <p className="mt-1 max-w-md whitespace-pre-wrap text-[11px] text-critical">{r.error}</p>}
+                      {r.error && explainListingError(r.error).map(t => <p key={t} className="mt-1 max-w-md text-[11px] text-ink">· {t}</p>)}
+                      {r.error && <p className="mt-1 max-w-md whitespace-pre-wrap break-words text-[11px] text-critical">{r.error}</p>}
                     </td>
                     <td className="px-3 py-2 text-[12px] text-ink-3">{String(r.createdAt).slice(0, 10)}</td>
                   </tr>
