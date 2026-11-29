@@ -114,7 +114,7 @@ export function ProductTable<T extends Row>({
                 <td className="px-3 py-2.5">
                   <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="group/ali relative block w-12">
                     <img src={p.productImage} alt="" loading="lazy" className="h-12 w-12 rounded-control border border-line bg-white object-cover" />
-                    <AliFindButton image={p.productImage} name={p.productName} price={p.productPrice} />
+                    <AliFindButton image={p.productImage} name={p.productName} price={p.productPrice} id={p.productId} />
                     <span title="쿠팡 검색 화면에서의 실제 순위 (광고 포함)" className="absolute -left-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded bg-accent px-1 text-[10.5px] font-bold text-white">{p.rank}</span>
                   </a>
                 </td>
@@ -143,7 +143,7 @@ export function ProductTable<T extends Row>({
                   <div className="grid grid-cols-2 gap-1">
                     <button onClick={() => onCalc(p)} className="rounded-control bg-accent px-2 py-1.5 text-[11px] font-semibold text-white hover:opacity-90">마진 분석</button>
                     <button onClick={() => onReview(p)} className="rounded-control border border-line px-2 py-1.5 text-[11px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">리뷰 분석</button>
-                    <button onClick={() => onSource(p)} className="rounded-control border border-line px-2 py-1.5 text-[11px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">1688</button>
+                    <button onClick={() => onSource(p)} title="이 상품 사진으로 1688에서 같은 상품 찾기" className="whitespace-nowrap rounded-control border border-line px-2 py-1.5 text-[11px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">1688 찾기</button>
                     <button onClick={() => onRank(p)} disabled={rankAdded[p.productId]} className="rounded-control border border-line px-2 py-1.5 text-[11px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-50">
                       {rankAdded[p.productId] ? '✓ 추적 중' : '순위 추적'}
                     </button>

@@ -145,7 +145,7 @@ export function KeywordInsight<T extends Row>({ keyword, products, stats, keywor
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="group/ali relative shrink-0">
                       <img src={p.productImage} alt="" loading="lazy" className="h-16 w-16 rounded-control border border-line bg-white object-cover" />
-                      <AliFindButton image={p.productImage} name={p.productName} price={p.productPrice} />
+                      <AliFindButton image={p.productImage} name={p.productName} price={p.productPrice} id={p.productId} />
                       <span className="absolute -left-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded bg-accent px-1 text-[11px] font-bold text-white" title="쿠팡 검색 화면에서의 실제 순위 (광고 포함)">{p.rank}</span>
                     </a>
                     <div className="min-w-0">

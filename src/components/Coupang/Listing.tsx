@@ -11,6 +11,7 @@ import { coupangApi, type ListingMeta, type ListingPlace, type ListingReturnPlac
 import { getUser } from '../../lib/auth';
 import { coupangTagsFromName } from '../../lib/tagSuggest';
 import { explainListingError } from '../../lib/listingError';
+import { AliFindButton, AliSearchHost } from '../Sourcing/AliImageSearch';
 
 /** 대표·추가 이미지의 짧은 변 최소 크기 */
 const MAIN_IMAGE_MIN = 1000;
@@ -63,7 +64,7 @@ const fileToDataUrl = (file: File, square = false): Promise<{ data: string; w: n
   reader.readAsDataURL(file);
 });
 
-function ImagePicker({ label, hint, urls, onChange, max, required = false, main = false }: { label: string; hint: string; urls: string[]; onChange: (u: string[]) => void; max: number; required?: boolean; /** 대표·추가 이미지 — 올릴 때 크기를 검사하고 정사각형으로 맞춘다 */ main?: boolean }) {
+function ImagePicker({ label, hint, urls, onChange, max, required = false, main = false, findName = '' }: { /** 돋보기(1688 찾기) 창에 보여 줄 상품명 */ findName?: string; label: string; hint: string; urls: string[]; onChange: (u: string[]) => void; max: number; required?: boolean; /** 대표·추가 이미지 — 올릴 때 크기를 검사하고 정사각형으로 맞춘다 */ main?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [warn, setWarn] = useState<string[]>([]);
@@ -97,8 +98,9 @@ function ImagePicker({ label, hint, urls, onChange, max, required = false, main 
       <p className="mb-2 text-[11px] text-ink-3">{hint}</p>
       <div className={`flex flex-wrap gap-2 rounded-control ${required && urls.length === 0 ? 'border border-critical p-2' : ''}`}>
         {urls.map((u, i) => (
-          <div key={u} className="relative h-20 w-20 overflow-hidden rounded-control border border-line">
+          <div key={u} className="group/ali relative h-20 w-20 overflow-hidden rounded-control border border-line">
             <img src={u} alt="" className="h-full w-full object-cover" />
+            {main && <AliFindButton image={u} name={findName || '올린 상품 사진'} />}
             {i === 0 && label.includes('대표') && <span className="absolute left-0 top-0 rounded-br bg-accent px-1 text-[10px] font-semibold text-white">대표</span>}
             <button type="button" onClick={() => onChange(urls.filter((_, j) => j !== i))} className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-0.5 text-white"><X className="h-3 w-3" /></button>
           </div>
@@ -626,6 +628,8 @@ export function Listing() {
 
   return (
     <div className="space-y-5">
+      {/* 사진의 돋보기로 1688 원가 찾기 — 고르면 원가 칸에 원화로 들어가고 추천 판매가가 따라 바뀐다 */}
+      <AliSearchHost pickLabel="이 가격을 원가로" onPick={(_t, _item, _cny, krw) => { if (krw > 0) { const v = String(krw); setCost(v); suggestFrom(v, isBundle); } }} />
       {/* ── 기본 설정 ── */}
       <div className="rounded-card border border-line bg-paper p-4">
         <div className="flex items-center justify-between gap-2">
@@ -714,7 +718,7 @@ export function Listing() {
             </li>
           ))}
         </ol>
-        <ImagePicker required main label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 사진만 올리면 상품명 → 카테고리 → 옵션 → 고시정보 → 검색 태그 20개까지 자동으로 채웁니다. 판매가만 적으면 등록할 수 있습니다. 정사각형 1000px 이상만 올라갑니다(정사각형이 아니면 흰 바탕을 덧대 맞춥니다). 글자·테두리·워터마크가 없는 사진이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
+        <ImagePicker required main findName={productName} label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 사진만 올리면 상품명 → 카테고리 → 옵션 → 고시정보 → 검색 태그 20개까지 자동으로 채웁니다. 판매가만 적으면 등록할 수 있습니다. 올린 사진에 마우스를 올리면 뜨는 돋보기로 1688 원가를 찾을 수 있습니다. 정사각형 1000px 이상만 올라갑니다(정사각형이 아니면 흰 바탕을 덧대 맞춥니다). 글자·테두리·워터마크가 없는 사진이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
         {/* 브랜드를 상품명보다 먼저 — 상품명 맨 앞에 브랜드가 들어가므로 먼저 적어야 자동 생성에 반영된다 */}
         <div className="md:w-72"><label className={labelCls}>브랜드</label><input value={brand} onChange={e => changeBrand(e.target.value)} placeholder="없으면 비워도 됩니다 (상품명 맨 앞에 자동으로 들어갑니다)" className={inputCls} /></div>
         <div>

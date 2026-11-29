@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getToken } from '../lib/auth';
-import { AliFindButton, AliSearchHost } from './Sourcing/AliImageSearch';
+import { AliFindButton, AliSearchHost, openAliSearch } from './Sourcing/AliImageSearch';
 import { sortByRelevance } from '../lib/keywordRelevance';
 import { ReviewSummaryView, SaveReviewButton, safeJson } from './ReviewAnalyzer';
 import { SaveToWorksButton } from './SaveToWorks';
@@ -587,6 +587,15 @@ export function SourcingFinder() {
   };
   // 버튼을 누르면 먼저 팝업이 뜬다. 새 창은 팝업 안의 [이동] 클릭에서 연다 —
   // 클릭 안에서 열어야 팝업 차단에 안 걸린다.
+  /** [1688 찾기] — 사진의 돋보기와 같은 일: 이 상품 사진으로 1688에서 같은 상품을 찾는다 */
+  const findOn1688 = (p: Product) => openAliSearch({ image: p.productImage, name: p.productName, price: p.productPrice, id: p.productId });
+  /** 1688 결과에서 고른 가격(위안)을 이 상품의 원가로 적어 두고 마진 계산을 연다 */
+  const pick1688Cost = (productId: string, cny: number) => {
+    setProducts(prev => prev.map(p => (p.productId === productId ? { ...p, estimated1688Price: cny } : p)));
+    try { const saved = JSON.parse(localStorage.getItem('1688prices') || '{}'); saved[productId] = cny; localStorage.setItem('1688prices', JSON.stringify(saved)); } catch { /* 저장이 막힌 브라우저 */ }
+    const p = products.find(x => x.productId === productId);
+    if (p) openCalcForProduct({ ...p, estimated1688Price: cny });
+  };
   const handle1688Click = (target: Product | 'generic') => {
     setReferralModal({ imageUrl: target === 'generic' ? '' : target.productImage, copied: false, blocked: false });
   };
@@ -695,7 +704,7 @@ export function SourcingFinder() {
   return (
     <div className="min-h-screen bg-ground text-ink">
       {/* 사진으로 1688 상품 찾기 — 결과 창 */}
-      <AliSearchHost />
+      <AliSearchHost pickLabel="원가로 넣고 마진 보기" onPick={(t, _item, cny) => { if (t.id) pick1688Cost(t.id, cny); }} />
       {/* 1688 소싱처(중달이) 팝업 — 추천인 코드 복사 + 이동 */}
       <AnimatePresence>
         {referralModal && (
@@ -1428,7 +1437,7 @@ export function SourcingFinder() {
                       stats={wingStats}
                       rankAdded={rankAdded}
                       onReview={(p: Product) => fetchReviewAnalysis(p)}
-                      onSource={(p: Product) => handle1688Click(p)}
+                      onSource={(p: Product) => findOn1688(p)}
                       onCalc={(p: Product) => openCalcForProduct(p)}
                       onRank={async (p: Product) => {
                         if (!activeKeyword) return;
@@ -1443,7 +1452,7 @@ export function SourcingFinder() {
                           className="group bg-paper rounded-card border border-line overflow-hidden flex flex-col">
                           <a href={product.productUrl} target="_blank" rel="noopener noreferrer"
                             className="group/ali relative aspect-square overflow-hidden bg-paper-2 cursor-pointer block">
-                            <AliFindButton image={product.productImage} name={product.productName} price={product.productPrice} />
+                            <AliFindButton image={product.productImage} name={product.productName} price={product.productPrice} id={product.productId} />
                             {product.productImage
                               ? <img src={product.productImage} alt={product.productName} loading="lazy"
                                   className="w-full h-full object-cover transition-transform group-hover:scale-110" />
@@ -1574,10 +1583,10 @@ export function SourcingFinder() {
                                 </button>
                               </div>
                               <div className="flex gap-2">
-                                <button onClick={() => handle1688Click(product)}
-                                  title={`상품 이미지로 1688 소싱처(중달이) 검색 — 가입 시 추천인 코드 ${JUNGDARI_REFERRAL_CODE}`}
+                                <button onClick={() => findOn1688(product)}
+                                  title="이 상품 사진으로 1688에서 같은 상품 찾기"
                                   className="flex-1 py-3 bg-accent-soft rounded-card text-[11px] font-semibold text-accent flex items-center justify-center gap-2 hover:bg-accent-soft transition-colors">
-                                  1688 소싱처
+                                  1688 찾기
                                 </button>
                                 <button onClick={() => openCalcForProduct(product)}
                                   className="flex-1 py-3 bg-ink text-paper rounded-card text-[11px] font-semibold flex items-center justify-center gap-2 hover:bg-ink-2 transition-colors">
