@@ -97,7 +97,7 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
   const exportItems = () => {
     if (!data) return;
     downloadCsv(`정산명세_상품별_${data.from}_${data.to}.csv`, ['상품명', '옵션', '옵션ID', '채널', '판매수량', '매출', '쿠폰', '수수료', '정산 예정액', '원가', '입출고비', '입출고비 기준', '반품수', '반품비용', '광고비', '순이익', '마진율(%)', '원가 입력'],
-      items.map(r => [r.productName, r.optionName, r.vendorItemId, CH[r.channel], r.quantity, Math.round(r.salesAmount), Math.round(r.couponDiscount), Math.round(r.commission), Math.round(r.settlementAmount), Math.round(r.unitCostTotal - (r.fulfillmentCost ?? 0)), Math.round(r.fulfillmentCost ?? 0), r.fulfillmentSource === 'entered' ? '입력값' : r.fulfillmentSource === 'table' ? '요금표 극소형' : r.fulfillmentSource === 'typical' ? '요금표 극소형(카테고리 추정)' : '', r.returnCount, Math.round(r.returnCost), Math.round(r.adCost), Math.round(r.profit), r.marginRate.toFixed(1), r.costEntered ? 'O' : 'X']));
+      items.map(r => [r.productName, r.optionName, r.vendorItemId, CH[r.channel], r.quantity, Math.round(r.salesAmount), Math.round(r.couponDiscount), Math.round(r.commission), Math.round(r.settlementAmount), Math.round(r.unitCostTotal - (r.fulfillmentCost ?? 0)), Math.round(r.fulfillmentCost ?? 0), r.fulfillmentSource === 'entered' ? '입력값' : r.fulfillmentSource === 'table' ? '요금표 극소형' : r.fulfillmentSource === 'guess' ? '요금표 극소형(상품명으로 카테고리 추정)' : r.fulfillmentSource === 'typical' ? '요금표 극소형(카테고리 모름)' : '', r.returnCount, Math.round(r.returnCost), Math.round(r.adCost), Math.round(r.profit), r.marginRate.toFixed(1), r.costEntered ? 'O' : 'X']));
   };
 
   const Th = ({ k, label }: { k: SortKey; label: string }) => (
@@ -303,7 +303,7 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
                         <td className="px-3 py-2 text-right tabular-nums text-ink-3">{won(r.commission)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-2">{won(r.settlementAmount)}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{r.costEntered ? <span className="text-ink-3">{won(r.unitCostTotal - (r.fulfillmentCost ?? 0))}</span> : <button type="button" onClick={onEditCosts} className="font-semibold text-caution hover:underline">미입력</button>}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-ink-3">{(r.fulfillmentCost ?? 0) > 0 ? <>{won(r.fulfillmentCost ?? 0)}<span className="block text-[11px]">개당 {won(r.fulfillmentUnit ?? 0)}{r.fulfillmentSource === 'table' ? ' · 극소형' : r.fulfillmentSource === 'typical' ? ' · 극소형(추정)' : ''}</span></> : '-'}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink-3">{(r.fulfillmentCost ?? 0) > 0 ? <>{won(r.fulfillmentCost ?? 0)}<span className="block text-[11px]">개당 {won(r.fulfillmentUnit ?? 0)}{r.fulfillmentSource === 'table' ? ' · 극소형' : r.fulfillmentSource === 'guess' || r.fulfillmentSource === 'typical' ? ' · 극소형(추정)' : ''}</span></> : '-'}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-3">{r.returnCount > 0 ? <>{won(r.returnCost)}<span className="block text-[11px]">{r.returnCount}건</span></> : '-'}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-3">{r.adCost > 0 ? won(r.adCost) : '-'}</td>
                         <td className={`px-3 py-2 text-right font-semibold tabular-nums ${r.profit >= 0 ? 'text-positive' : 'text-critical'}`}>{won(r.profit)}</td>

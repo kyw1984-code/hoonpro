@@ -111,7 +111,7 @@ export interface ProfitRow {
   fulfillmentCost?: number;
   fulfillmentUnit?: number;
   /** entered=원가 입력에 적은 값 · table=그 상품 카테고리의 극소형 요금 · typical=카테고리를 몰라 흔한 값 */
-  fulfillmentSource?: 'entered' | 'table' | 'typical' | null;
+  fulfillmentSource?: 'entered' | 'table' | 'guess' | 'typical' | null;
   returnCount: number;
   returnCost: number;
   profit: number;

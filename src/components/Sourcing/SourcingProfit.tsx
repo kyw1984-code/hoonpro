@@ -18,7 +18,7 @@ import { useEffect, useState } from 'react';
 import { BarChart3, Calculator, ChevronDown, ChevronUp } from 'lucide-react';
 import { getToken } from '../../lib/auth';
 import type { SellerRates } from '../../lib/sourcingProfit';
-import { FEE_KIND_LABEL, RG_GROUPS, RG_PROMO_UNTIL, bandLabel, groupKey, matchGroup, rgFee } from '../../lib/rgFees';
+import { FEE_KIND_LABEL, RG_GROUPS, RG_PROMO_UNTIL, bandLabel, groupKey, pickGroup, rgFee } from '../../lib/rgFees';
 
 /** 실적이 없을 때 쓰는 쿠팡 판매 수수료율 */
 const DEFAULT_COMMISSION = 0.108;
@@ -89,6 +89,7 @@ export function SourcingProfit({
   product,
   monthlySales,
   category,
+  keyword = '',
 }: {
   avgPrice: number;
   /** 상품 카드에서 [마진 분석]을 누르면 그 상품으로 채워진다 */
@@ -97,6 +98,8 @@ export function SourcingProfit({
   monthlySales?: number | null;
   /** 윙에서 가져온 그 상품의 쿠팡 카테고리 경로 — 입출고비 카테고리를 고른다 */
   category?: string | null;
+  /** 지금 분석 중인 검색 키워드 — 카테고리 경로가 없거나 요금표에 없을 때 이것과 상품명으로 카테고리를 짐작한다 */
+  keyword?: string;
 }) {
   const [rates, setRates] = useState<SellerRates | null>(null);
   const [channel, setChannel] = useState<'growth' | 'market'>('growth');
@@ -111,7 +114,8 @@ export function SourcingProfit({
   const [commission, setCommission] = useState('');
   const [sizeIdx, setSizeIdx] = useState(0);
   const [group, setGroup] = useState<string>('');
-  const [groupAuto, setGroupAuto] = useState(false);
+  // 카테고리를 무엇으로 골랐나 — category: 쿠팡 카테고리 경로 · guess: 키워드·상품명으로 짐작 · null: 직접 고름(또는 못 고름)
+  const [groupAuto, setGroupAuto] = useState<'category' | 'guess' | null>(null);
   // 직접 고친 입출고비. null이면 요금표 값을 쓴다
   const [feeOverride, setFeeOverride] = useState<string | null>(null);
   const [marketShip, setMarketShip] = useState('3000');
@@ -132,9 +136,12 @@ export function SourcingProfit({
   useEffect(() => { if (monthlySales != null) setMonthlyQty(String(monthlySales)); }, [monthlySales, product]);
   // 상품을 바꾸면 그 상품의 카테고리로 입출고비 묶음을 다시 고른다
   useEffect(() => {
-    const k = matchGroup(category);
-    if (k) { setGroup(k); setGroupAuto(true); } else if (product) { setGroupAuto(false); }
-  }, [category, product]);
+    // 쿠팡 카테고리가 요금표에 있으면 그것으로, 없으면 검색 키워드·상품명에 든 말로 짐작한다.
+    // 못 고르면 비워 둔다 — 앞 상품에서 고른 카테고리가 남아 있으면 엉뚱한 요금이 들어간다.
+    const picked = pickGroup(category, [keyword, product?.productName]);
+    if (picked) { setGroup(picked.key); setGroupAuto(picked.by); }
+    else if (product) { setGroup(''); setGroupAuto(null); }
+  }, [category, product, keyword]);
 
   // 수수료율 기본값은 내 최근 60일 실적, 없으면 10.8%
   useEffect(() => {
@@ -245,9 +252,10 @@ export function SourcingProfit({
         <>
           <label className="flex flex-col gap-1">
             <span className="text-[11.5px] font-medium text-ink-2">
-              카테고리 (Wing 요금 분류){groupAuto && <span className="ml-1 font-normal text-accent">· 상품 카테고리로 자동 선택</span>}
+              카테고리 (Wing 요금 분류){groupAuto === 'category' && <span className="ml-1 font-normal text-accent">· 상품 카테고리로 자동 선택</span>}
+              {groupAuto === 'guess' && <span className="ml-1 font-normal text-caution">· 키워드·상품명으로 자동 선택 — 다르면 바꿔 주세요</span>}
             </span>
-            <select value={group} onChange={e => { setGroup(e.target.value); setGroupAuto(false); }}
+            <select value={group} onChange={e => { setGroup(e.target.value); setGroupAuto(null); }}
               className={`rounded-control border bg-paper px-3 py-2 text-[13.5px] text-ink focus:border-accent focus:outline-none ${group ? 'border-line' : 'border-critical'}`}>
               <option value="">카테고리를 골라 주세요</option>
               {Object.entries(GROUP_OPTIONS).map(([g1, items]) => (

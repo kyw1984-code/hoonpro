@@ -3828,7 +3828,7 @@ interface ProfitRow {
   fulfillmentCost?: number;
   fulfillmentUnit?: number;
   /** entered=원가 입력에 적은 값 · table=그 상품 카테고리의 극소형 요금 · typical=카테고리를 몰라 흔한 값 */
-  fulfillmentSource?: 'entered' | 'table' | 'typical' | null;
+  fulfillmentSource?: 'entered' | 'table' | 'guess' | 'typical' | null;
   /** 반품 건수 — 배송비는 상자 하나에 한 번 나가므로 이 값으로 곱한다 */
   returnCount: number;
   /** 반품된 개수 — 얼마어치가 돌아왔는지는 이 값으로 센다 */
@@ -4099,7 +4099,7 @@ export async function computeProfit(
     row.fulfillmentSource = enteredFul > 0 ? 'entered' : null;
     if (!row.resale && enteredFul <= 0 && rq.growth > 0) {
       const price = row.quantity > 0 && row.salesAmount > 0 ? row.salesAmount / row.quantity : Number(row.salePrice) || 0;
-      const auto = xsFulfillment(categoryByProduct.get(String(items.get(row.vendorItemId)?.product_id ?? '')), price, new Date(`${to}T03:00:00Z`));
+      const auto = xsFulfillment(categoryByProduct.get(String(items.get(row.vendorItemId)?.product_id ?? '')), price, new Date(`${to}T03:00:00Z`), String(row.productName ?? ''));
       if (auto) {
         autoFulUnit.set(row.vendorItemId, auto.perUnit);
         row.fulfillmentCost = auto.perUnit * rq.growth;
