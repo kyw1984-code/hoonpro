@@ -12,8 +12,16 @@ import crypto from 'node:crypto';
 
 export interface ReadRule { site: 'wing' | 'ads'; method: 'GET' | 'POST'; /** 주소의 경로(물음표 앞)에 맞춰 본다 */ path: RegExp; why: string }
 
-/** 읽어도 되는 주소. 진단으로 주소를 확인한 것만 넣는다 — 지금은 비어 있어 아무것도 읽지 못한다 */
-export const EXT_READ_RULES: ReadRule[] = [];
+/** 읽어도 되는 주소. 진단으로 주소를 확인한 것만 넣는다 */
+export const EXT_READ_RULES: ReadRule[] = [
+  // 로켓그로스 정산 (2026-11-29 진단으로 확인). 모두 조회이거나, 판매자 본인의 리포트를 만들어 달라는 요청이다.
+  { site: 'wing', method: 'POST', path: /^\/tenants\/rfm\/v2\/settlements\/profit-status\/search$/, why: '기간 합계 — 입고비·출고배송비·보관비 실제 청구액' },
+  { site: 'wing', method: 'GET', path: /^\/tenants\/rfm\/v3\/wallet\/auto-withdrawal\/status\/api$/, why: '로그인된 윙 계정의 업체코드 — 연결한 쿠팡 계정과 같은지 확인' },
+  { site: 'wing', method: 'POST', path: /^\/tenants\/rfm\/v2\/settlements\/status\/api$/, why: '정산현황 목록 — 정산 묶음 번호' },
+  { site: 'wing', method: 'POST', path: /^\/tenants\/rfm\/v2\/settlements\/request-download\/api$/, why: '입출고/배송비 리포트 만들기 요청' },
+  { site: 'wing', method: 'POST', path: /^\/tenants\/rfm\/v2\/settlements\/download-list\/api$/, why: '리포트가 다 만들어졌는지' },
+  { site: 'wing', method: 'POST', path: /^\/tenants\/rfm\/v2\/settlements\/download\/api\/v2$/, why: '리포트 파일 주소' },
+];
 
 export interface ReadAsk { path: string; method?: string; body?: string }
 

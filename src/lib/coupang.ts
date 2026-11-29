@@ -711,6 +711,10 @@ export const coupangApi = {
   growthInboundDelete: (id: string) => request<{ ok: true }>('growth-inbound-delete', { method: 'POST', body: { id } }),
   /** 윙 즐겨찾기가 기록한 페이지 요청 경로(값 없음) — 서버 로그에만 남긴다 */
   /** 확장프로그램 진단 기록을 서버 로그에 남긴다 (1688 연결 진단) */
+  /** 윙 실제 청구액 — 저장해 둔 것 읽기 / 확장프로그램이 읽어 온 것 저장 */
+  wingActual: (from: string, to: string) => request<{ actual: WingActual | null }>(`wing-actual&from=${from}&to=${to}`),
+  wingActualSave: (body: { from: string; to: string; vendorId?: string; raw: unknown }) => request<{ actual: WingActual }>('wing-actual', { method: 'POST', body }),
+  wingReportInspect: (url: string) => request<{ ok: true; sheets: Array<{ name: string; rows: number; columns: number }> }>('wing-report-inspect', { method: 'POST', body: { url } }),
   /** 확장프로그램 범용 읽기 — 허용된 주소에 서버 서명을 받는다 */
   extReadSign: (body: { site: 'wing' | 'ads'; requests: Array<{ path: string; method?: string; body?: string }> }) => request<{ signed: Array<{ exp: number; sig: string }> }>('ext-read-sign', { method: 'POST', body }),
   extCapture: (body: { kind: string; found: boolean; ext: string; requests: unknown[] }) => request<{ ok: true; count: number }>('ext-capture', { method: 'POST', body }),
@@ -856,3 +860,6 @@ export function sinceText(iso: string | null | undefined): string {
   if (hours < 24) return `${hours}시간 전`;
   return `${Math.round(hours / 24)}일 전`;
 }
+
+/** 윙 로켓그로스 정산 화면의 기간 합계 (실제 청구액). 항목 이름은 윙이 준 그대로다 */
+export interface WingActual { totals: Record<string, number>; fetchedAt: string }

@@ -7,6 +7,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Download, Loader2, Search } from 'lucide-react';
+import { WingActualCard } from './WingActualCard';
 import { coupangApi, won, type ProfitResponse, type ProfitRow, type SettlementResponse } from '../../lib/coupang';
 
 /** 한국 날짜(YYYY-MM-DD) — 브라우저 시간대와 관계없이 */
@@ -157,6 +158,8 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
               </button>
             ))}
           </div>
+
+          {ful > 0 && <WingActualCard from={data.from} to={data.to} estimated={ful} />}
 
           {fulAuto > 0 && (
             <div className="rounded-panel border border-line bg-paper px-5 py-3 text-[12.5px] leading-relaxed text-ink-2">
