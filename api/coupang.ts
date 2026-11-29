@@ -1,4 +1,5 @@
 import { xsFulfillment } from '../src/lib/rgFeeXs.js';
+import { readAllowed, signRead } from '../src/lib/extReadSign.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { COUPANG_FEE_RATE_PCT, growthSettlement } from '../src/lib/coupangFee.js';
 import { checkMonth, isReserveSettlement, type MonthCheck } from '../src/lib/settlementCheck.js';
@@ -3472,6 +3473,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const list = Array.isArray(req.body?.requests) ? req.body.requests.slice(0, 80) : [];
         console.info('wing capture —', JSON.stringify({ userId, page: String(req.body?.page ?? '').slice(0, 120), ok: Boolean(req.body?.ok), requests: list }).slice(0, 8000));
         return res.status(200).json({ ok: true });
+      }
+      case 'ext-read-sign': {
+        // 확장프로그램 범용 읽기 — 허용 목록에 있는 주소에만 서명해 준다. 서명이 없으면 확장프로그램이 읽지 않는다.
+        if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+        const site = String(req.body?.site ?? '');
+        const asks = Array.isArray(req.body?.requests) ? req.body.requests.slice(0, 20) : [];
+        if (asks.length === 0 || !asks.every((q: any) => readAllowed(site, q))) {
+          console.warn('ext read sign 거절 —', JSON.stringify({ userId, site, paths: asks.map((q: any) => String(q?.path ?? '').split('?')[0].slice(0, 120)) }));
+          return res.status(403).json({ error: '읽을 수 없는 주소입니다.' });
+        }
+        const secret = process.env.EXT_READ_SIGN_SEED || process.env.BILLING_ENC_KEY || process.env.JWT_SECRET!;
+        return res.status(200).json({ signed: asks.map((q: any) => signRead(secret, site, { path: String(q.path), method: String(q.method || 'GET'), body: typeof q.body === 'string' ? q.body : '' })) });
       }
       case 'ext-capture': {
         // 확장프로그램 진단 기록 (1688 연결 진단 등) — 주소·항목 이름·응답 생김새뿐, 값은 오지 않는다.

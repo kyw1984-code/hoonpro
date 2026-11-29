@@ -666,9 +666,18 @@ chrome.runtime.onConnect.addListener(port => {
     const list = (Array.isArray(msg.requests) ? msg.requests : []).slice(0, 20);
     const why = [];
     try {
+      // 쇼크트리 화면이 보낸 것만 받는다 (개발용 localhost 화면은 이 길을 쓰지 못한다)
+      let from = '';
+      try { from = new URL(port.sender.url).origin; } catch { /* 출처를 모른다 */ }
+      if (!READ_ORIGINS.includes(from)) return send({ kind: 'error', reason: 'denied:origin', message: '읽을 수 없는 화면입니다.' });
       const checked = list.map(q => hoonproReadGuard(site, q && q.path, q && q.method, q && q.body));
       const bad = checked.find(c => c.deny);
       if (list.length === 0 || bad) return send({ kind: 'error', reason: 'denied:' + (bad ? bad.deny : 'empty'), message: '읽을 수 없는 주소입니다.' });
+      // 서버가 서명한 요청만 읽는다 — 허용 목록은 서버에 있다
+      for (const q of list) {
+        if (!(await hoonproReadVerify(site, q.method, q.path, q.body || '', q.exp, q.sig))) return send({ kind: 'error', reason: 'denied:sign', message: '허용되지 않은 요청입니다.' });
+      }
+      if (!(await hoonproReadCount(site, checked.map(c => c.url)))) return send({ kind: 'error', reason: 'denied:daily', message: '오늘 읽을 수 있는 횟수를 넘었습니다. 내일 다시 해 주세요.' });
       const tabId = await siteTab(READ_SITES[site], why);
       if (tabId == null) return send({ kind: 'error', reason: 'login', message: (site === 'ads' ? '광고센터' : '쿠팡 윙') + '에 로그인돼 있지 않습니다. 같은 크롬에서 로그인한 뒤 다시 눌러주세요.' });
       const results = [];

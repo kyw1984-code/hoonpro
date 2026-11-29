@@ -6,6 +6,7 @@
  * 보내고, 진행 상황·결과도 postMessage로 받는다. 확장이 없으면 즐겨찾기 방식을 쓴다.
  */
 import type { WingStatRow, WingWanted } from './wingStats';
+import { coupangApi } from './coupang';
 
 export function extensionVersion(): string | null {
   return document.documentElement.getAttribute('data-hoonpro-ext');
@@ -394,11 +395,14 @@ export interface SiteReadRequest { path: string; method?: 'GET' | 'POST'; body?:
 export interface SiteReadResult { status: number; ctype?: string; text?: string; b64?: string; file?: string; login?: boolean; tooBig?: number; error?: string }
 /**
  * 윙·광고센터의 읽기 주소를 판매자 크롬으로 읽는다 (한 번에 20개까지, 차례로).
- * 고치거나 지우는 주소는 확장프로그램이 거절한다 (extension/siteRead.js) — 읽기에만 쓴다.
+ * 서버 허용 목록(src/lib/extReadSign.ts)에 있는 주소만 서명을 받아 읽을 수 있고,
+ * 고치거나 지우는 주소는 확장프로그램도 따로 거절한다 (extension/siteRead.js) — 읽기에만 쓴다.
  */
 export async function readSiteViaExtension(site: 'wing' | 'ads', requests: SiteReadRequest[], onProgress?: (done: number, total: number) => void): Promise<SiteReadResult[]> {
   if (!versionAtLeast(extensionVersion(), EXT_READ_MIN)) throw Object.assign(new Error(`확장프로그램 ${EXT_READ_MIN} 이상이 필요합니다.`), { reason: 'version' });
-  const got = await askExtension<{ results: SiteReadResult[] }>('site-read', { site, requests }, 120_000, d => onProgress?.(Number(d.done) || 0, Number(d.total) || 0));
+  // 서버가 허용 목록에 있는 주소에만 서명해 준다 — 서명이 없는 요청은 확장프로그램이 읽지 않는다
+  const { signed } = await coupangApi.extReadSign({ site, requests });
+  const got = await askExtension<{ results: SiteReadResult[] }>('site-read', { site, requests: requests.map((q, i) => ({ ...q, method: q.method || 'GET', exp: signed[i]?.exp, sig: signed[i]?.sig })) }, 120_000, d => onProgress?.(Number(d.done) || 0, Number(d.total) || 0));
   return Array.isArray(got.results) ? got.results : [];
 }
 

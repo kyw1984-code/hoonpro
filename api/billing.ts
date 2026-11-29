@@ -1,3 +1,4 @@
+import { readPublicKey } from '../src/lib/extReadSign.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { isOwnReferral, referralNote, referrerIdFromNote } from '../src/lib/referral.js';
@@ -611,6 +612,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // ── 토스 웹훅 (서명 없음 → paymentKey 재조회로 검증) ──
     if (action === 'webhook') return await tossWebhook(req, res);
+
+    // ── 확장프로그램 범용 읽기의 공개 키 (비밀이 아니다 — 확장프로그램에 넣는 값을 확인하는 용도) ──
+    if (action === 'ext-read-pub') {
+      return res.status(200).json({ key: readPublicKey(process.env.EXT_READ_SIGN_SEED || process.env.BILLING_ENC_KEY || process.env.JWT_SECRET!) });
+    }
 
     // ── 공개 요금표 (로그인 전 랜딩에서 가격을 보여주기 위해 인증 없이 제공) ──
     if (action === 'plans') {
