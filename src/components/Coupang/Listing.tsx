@@ -142,6 +142,9 @@ export function Listing() {
   const [optionValues, setOptionValues] = useState<Record<string, string>>({});
   const [bulk, setBulk] = useState({ salePrice: '', originalPrice: '', stock: '' });
   const [draftFound, setDraftFound] = useState<any>(null);
+  // 상세페이지 이미지를 따로 올리지 않아 대표·추가 이미지로 대신 채워 둔 상태인가
+  const [detailAuto, setDetailAuto] = useState(false);
+  const [commonPrice, setCommonPrice] = useState('');
   const [searchTags, setSearchTags] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // 상품 주요 정보 (윙의 같은 이름 구간) — 기본값은 윙 기본값과 같다
@@ -250,7 +253,17 @@ export function Listing() {
     setFilterNote(null);
     // 사진이 있으면 검색필터를 바로 채운다 — 카테고리마다 항목이 달라 메타가 온 다음에만 가능하다
     if (latest.current.images.length > 0) void fillFilters(m, required);
-    if (latest.current.detailImages.length > 0) void fillNotices(m, latest.current.detailImages, required);
+    // 상세페이지 이미지가 아직 없으면 대표·추가 이미지로 대신 채워 둔다 — 사진만 올려도 등록까지 갈 수 있게.
+    // 제작한 상세페이지를 나중에 올리면 그것으로 바뀐다.
+    let detail = latest.current.detailImages;
+    if (detail.length === 0 && latest.current.images.length > 0) { detail = latest.current.images; setDetailImages(detail); setDetailAuto(true); }
+    if (detail.length > 0) void fillNotices(m, detail, required);
+  };
+  /** 필수 옵션 값이 비어 있으면 무난한 값으로 채운다 (사진에서 색상·사이즈를 못 읽었을 때) — 빈 칸 때문에 등록이 막히지 않게 */
+  const fillOptionDefaults = (attrs: string[]) => {
+    if (attrs.length === 0) return;
+    const def = (a: string) => (/색상|컬러/.test(a) ? '단일색상' : /사이즈|크기/.test(a) ? 'FREE' : /수량|개수/.test(a) ? '1개' : '단일상품');
+    setItems(prev => prev.map(it => ({ ...it, attributes: Object.fromEntries(attrs.map(a => [a, (it.attributes[a] ?? '').trim() || def(a)])) })));
   };
   /** 상세페이지 이미지 → 제공고시 + 옵션(색상·사이즈). 읽힌 항목만 덮어쓰고, 옵션은 표가 비어 있을 때만 채운다 */
   const fillNotices = async (m: ListingMeta | null = latest.current.meta, urls: string[] = latest.current.detailImages, attrsForOptions: string[] = latest.current.optionAttrs) => {
@@ -277,8 +290,9 @@ export function Listing() {
       let optionNote = '';
       if ((colors.length || sizes.length)) {
         setItems(prev => {
-          const blank = prev.every(it => !it.salePrice && Object.values(it.attributes).every(v => !v));
+          const blank = prev.every(it => Object.values(it.attributes).every(v => !v));
           if (!blank) return prev;
+          const price = prev[0]?.salePrice ?? '';
           const rows: ItemRow[] = [];
           const cs = colors.length ? colors : [''];
           const ss = sizes.length ? sizes : [''];
@@ -286,7 +300,7 @@ export function Listing() {
             const attributes: Record<string, string> = {};
             if (colorAttr && c) attributes[colorAttr] = c;
             if (sizeAttr && sz) attributes[sizeAttr] = sz;
-            rows.push({ ...emptyItem(), attributes });
+            rows.push({ ...emptyItem(), attributes, salePrice: price });
           }
           return rows.slice(0, 60);
         });
@@ -297,6 +311,7 @@ export function Listing() {
       setNoticeNote(e?.message || '상세페이지 분석에 실패했습니다.');
     } finally {
       setNoticeBusy(false);
+      fillOptionDefaults(attrsForOptions);
     }
   };
   const fillFilters = async (m: ListingMeta | null = meta, exclude: string[] = optionAttrs) => {
@@ -420,7 +435,7 @@ export function Listing() {
   };
   const resetForm = () => {
     setProductName(''); setBrand(''); setCategory(null); setCategoryCodeInput(''); setMeta(null); setNotices({}); setItems([emptyItem()]); setImages([]); setDetailImages([]); setSearchTags(''); setNameSuggest(null); nameAutoDone.current = false; setFilters({}); setFilterNote(null); appliedBrand.current = ''; setNoticeNote(null); setAutoStep(null); setManufacturer(''); setCertMode('none'); setCertType(''); setCertCode(''); setParallelImport(false); setAdultOnly(false); setMaxPerPerson(''); setSaleEnd(''); setTaxFree(false);
-    setOptionValues({}); setBulk({ salePrice: '', originalPrice: '', stock: '' }); setTagNote(null); setUseOptions(false); setOptionAttrs([]);
+    setDetailAuto(false); setCommonPrice(''); setOptionValues({}); setBulk({ salePrice: '', originalPrice: '', stock: '' }); setTagNote(null); setUseOptions(false); setOptionAttrs([]);
     try { localStorage.removeItem(DRAFT_KEY); } catch { /* 저장이 막힌 브라우저 */ }
   };
   // 작성하던 내용 — 처음 열 때 있으면 이어 쓸지 묻고, 쓰는 동안에는 조금씩 저장한다
@@ -652,7 +667,7 @@ export function Listing() {
             </li>
           ))}
         </ol>
-        <ImagePicker required label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 올리면 사진을 분석해 상품명 → 카테고리 → 검색 태그 20개(쿠팡 자동완성)까지 자동으로 채웁니다. 정사각형 500px 이상, 글자·테두리 없는 것이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
+        <ImagePicker required label="대표·추가 이미지 *" hint="첫 장이 대표(썸네일). 사진만 올리면 상품명 → 카테고리 → 옵션 → 고시정보 → 검색 태그 20개까지 자동으로 채웁니다. 판매가만 적으면 등록할 수 있습니다. 정사각형 500px 이상, 글자·테두리 없는 것이 승인에 유리합니다." urls={images} onChange={onImagesChange} max={10} />
         {/* 브랜드를 상품명보다 먼저 — 상품명 맨 앞에 브랜드가 들어가므로 먼저 적어야 자동 생성에 반영된다 */}
         <div className="md:w-72"><label className={labelCls}>브랜드</label><input value={brand} onChange={e => changeBrand(e.target.value)} placeholder="없으면 비워도 됩니다 (상품명 맨 앞에 자동으로 들어갑니다)" className={inputCls} /></div>
         <div>
@@ -695,6 +710,17 @@ export function Listing() {
         {/* 순서는 윙 등록 화면과 같다: 이미지 → 상품명 → 옵션 → 가격 → 상세페이지 → 검색필터 → 주요 정보 → 고시 → 검색 태그 */}
         {meta && (
           <>
+            {/* 사진만 올리면 나머지는 채워진다 — 사람이 정해야 하는 것은 가격뿐 */}
+            <div className="rounded-card border border-accent/40 bg-accent/5 p-3">
+              <p className="text-[12px] font-semibold text-ink">{autoStep || noticeBusy || filterBusy || tagBusy ? <span className="inline-flex items-center gap-1"><Loader2 className="h-3.5 w-3.5 animate-spin" /> 사진을 보고 나머지를 채우는 중…</span> : '상품명·카테고리·옵션·고시정보·검색 태그를 자동으로 채웠습니다. 판매가만 적으면 됩니다.'}</p>
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="text-[11px] text-ink-3">판매가 (모든 옵션에 적용)
+                  <input inputMode="numeric" value={commonPrice} onChange={e => { const v = e.target.value.replace(/\D/g, ''); setCommonPrice(v); setItems(prev => prev.map(it => ({ ...it, salePrice: v }))); setBulk(b => ({ ...b, salePrice: v })); }} placeholder="예: 19900" className={`${inputCls} mt-0.5 w-40 bg-paper py-2 text-right text-base font-semibold ${missing(items.some(it => !(Number(it.salePrice) > 0)))}`} />
+                </label>
+                <p className="pb-2 text-[11px] text-ink-3">옵션마다 가격이 다르면 아래 표에서 고치세요. 채워진 내용은 등록 전에 한 번 훑어보세요.</p>
+              </div>
+            </div>
+
             {/* 옵션 · 가격 */}
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-3">
@@ -750,7 +776,8 @@ export function Listing() {
 
             {/* 상세페이지 */}
             <div>
-              <ImagePicker required label="상세페이지 이미지 *" hint="위에서 아래 순서대로. 상세페이지 제작에서 받은 파일을 그대로 올리세요. 올리면 상세페이지를 읽어 제공고시(소재·치수·제조국·세탁법)와 옵션(색상·사이즈)을 자동으로 채웁니다." urls={detailImages} onChange={(urls) => { setDetailImages(urls); if (urls.length > detailImages.length && latest.current.meta) setTimeout(() => void fillNotices(latest.current.meta, urls), 0); }} max={30} />
+              <ImagePicker required label="상세페이지 이미지 *" hint="위에서 아래 순서대로. 상세페이지 제작에서 받은 파일을 그대로 올리세요. 올리면 상세페이지를 읽어 제공고시(소재·치수·제조국·세탁법)와 옵션(색상·사이즈)을 자동으로 채웁니다." urls={detailImages} onChange={(urls) => { const next = detailAuto && urls.length > detailImages.length ? urls.slice(detailImages.length) : urls; if (detailAuto) setDetailAuto(false); setDetailImages(next); if (urls.length > detailImages.length && latest.current.meta) setTimeout(() => void fillNotices(latest.current.meta, next), 0); }} max={30} />
+              {detailAuto && <p className="mt-1 text-[11px] text-ink-3">상세페이지를 따로 올리지 않아 대표·추가 이미지로 채워 두었습니다. 제작한 상세페이지를 올리면 그것으로 바뀝니다.</p>}
               {(noticeBusy || noticeNote) && <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-ink-3">{noticeBusy ? <><Loader2 className="h-3 w-3 animate-spin" /> 상세페이지를 읽는 중…</> : noticeNote}</p>}
             </div>
 
