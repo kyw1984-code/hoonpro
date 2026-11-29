@@ -9,3 +9,8 @@ chrome.runtime.sendMessage({ type: 'status' }, r => {
   set('ads', !!(r && r.ads), 'advertising.coupang.com');
   set('shop', !!(r && r.shop), 'www.coupang.com');
 });
+
+// 쿠팡 화면의 [1688 찾기] 버튼 켜고 끄기
+const box = document.getElementById('overlay');
+chrome.storage.local.get({ overlay: true }, v => { box.checked = v.overlay !== false; });
+box.addEventListener('change', () => chrome.storage.local.set({ overlay: box.checked }));

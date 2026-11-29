@@ -2,7 +2,7 @@
 // 1) 윙 쿠키가 있으면 여기서 바로 윙 검색을 부른다 (탭을 열 필요 없음).
 // 2) 윙이 이 방식의 요청을 받아 주지 않으면(로그인 화면으로 돌리거나 거절),
 //    열려 있는 윙 탭(없으면 뒤에서 하나 열어)에 같은 코드를 넣어 돌린다.
-importScripts('wingSearch.js', 'adCollect.js', 'wingInsight.js');
+importScripts('wingSearch.js', 'adCollect.js', 'wingInsight.js', 'siteRead.js');
 
 const WING = 'https://wing.coupang.com';
 const SHOP = 'https://www.coupang.com';
@@ -597,7 +597,7 @@ chrome.runtime.onConnect.addListener(port => {
 // ── 윙 정산 진단 ──
 // 사람이 윙에서 로켓그로스 정산·입출고비 화면을 여는 동안, 화면이 부른 요청의 주소·항목 이름·응답 생김새만 모은다
 // (값은 모으지 않는다 — wingProbe.js). 쇼크트리 화면에서 [기록 끝내기]를 누르거나 10분이 지나면 끝난다.
-const WING_PROBE_MATCH = ['https://wing.coupang.com/*'];
+const WING_PROBE_MATCH = ['https://wing.coupang.com/*', 'https://advertising.coupang.com/*'];
 let wingRecs = null;
 chrome.runtime.onMessage.addListener(msg => {
   if (msg && msg.type === 'wing-rec' && wingRecs && wingRecs.length < 300 && msg.rec) wingRecs.push(msg.rec);
@@ -622,7 +622,7 @@ chrome.runtime.onConnect.addListener(port => {
         { id: 'hp-wing-relay', matches: WING_PROBE_MATCH, js: ['wingRelay.js'], runAt: 'document_start', allFrames: true, persistAcrossSessions: false },
         { id: 'hp-wing-probe', matches: WING_PROBE_MATCH, js: ['wingProbe.js'], runAt: 'document_start', world: 'MAIN', allFrames: true, persistAcrossSessions: false },
       ]);
-      await chrome.tabs.create({ url: 'https://wing.coupang.com/', active: true });
+      await chrome.tabs.create({ url: (msg && msg.site === 'ads' ? 'https://advertising.coupang.com' : 'https://wing.coupang.com') + '/', active: true });
       const until = Date.now() + 600000;
       while (alive && !stop && Date.now() < until) {
         await new Promise(r => setTimeout(r, 1500));
@@ -637,6 +637,113 @@ chrome.runtime.onConnect.addListener(port => {
       wingRecs = null;
       await wingProbeUnregister();
       send({ kind: 'error', message: '윙 진단 중 오류: ' + (e && e.message ? e.message : String(e)) });
+    }
+  });
+});
+
+// ── 범용 읽기 (윙 · 광고센터) ──
+// 쇼크트리 화면이 준 읽기 주소들을 그 사이트 탭 안에서 차례로 읽어 돌려준다. 무엇을 읽어도 되는지는 siteRead.js가 정한다.
+let siteReadAt = 0;
+async function siteTab(base, why) {
+  const ok = t => { try { const u = new URL(t.url); return u.origin === base && !/login|signin|sso|xauth/i.test(u.pathname); } catch { return false; } };
+  const tabs = await chrome.tabs.query({ url: base + '/*' });
+  let tab = tabs.find(t => t.status === 'complete' && ok(t)) || tabs.find(ok);
+  if (tab) return tab.id;
+  why.push('opened');
+  tab = await chrome.tabs.create({ url: base + '/', active: false });
+  await waitLoaded(tab.id, 20000);
+  await new Promise(r => setTimeout(r, 1500));
+  const t = await chrome.tabs.get(tab.id);
+  return ok(t) ? tab.id : null;
+}
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'site-read') return;
+  let alive = true;
+  port.onDisconnect.addListener(() => { alive = false; });
+  port.onMessage.addListener(async msg => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const site = String(msg.site || '');
+    const list = (Array.isArray(msg.requests) ? msg.requests : []).slice(0, 20);
+    const why = [];
+    try {
+      const checked = list.map(q => hoonproReadGuard(site, q && q.path, q && q.method, q && q.body));
+      const bad = checked.find(c => c.deny);
+      if (list.length === 0 || bad) return send({ kind: 'error', reason: 'denied:' + (bad ? bad.deny : 'empty'), message: '읽을 수 없는 주소입니다.' });
+      const tabId = await siteTab(READ_SITES[site], why);
+      if (tabId == null) return send({ kind: 'error', reason: 'login', message: (site === 'ads' ? '광고센터' : '쿠팡 윙') + '에 로그인돼 있지 않습니다. 같은 크롬에서 로그인한 뒤 다시 눌러주세요.' });
+      const results = [];
+      for (let i = 0; i < checked.length && alive; i++) {
+        const gap = 700 - (Date.now() - siteReadAt);
+        if (gap > 0) await new Promise(r => setTimeout(r, gap));
+        siteReadAt = Date.now();
+        const [r] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: hoonproReadInPage, args: [checked[i].url, checked[i].method, (list[i] && list[i].body) || ''] });
+        const got = (r && r.result) || { status: 0, error: 'noresult' };
+        results.push(got);
+        send({ kind: 'progress', done: i + 1, total: checked.length });
+        // 로그인이 풀렸거나 막혔으면 더 두드리지 않는다
+        if (got.login || got.status === 401 || got.status === 403 || got.status === 429) break;
+      }
+      send({ kind: 'done', results, reason: why.join(',') });
+    } catch (e) {
+      send({ kind: 'error', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(','), message: '읽는 중 오류가 났습니다.' });
+    }
+  });
+});
+
+// ── 쿠팡 상품 화면 읽기 (경쟁 상품 추적 · 상세 분석) ──
+// 상품 화면 주소만 받는다. 열려 있는 쿠팡 탭 안에서 읽고, 막히면 더 두드리지 않는다.
+const isProductUrl = u => typeof u === 'string' && /^https:\/\/www\.coupang\.com\/vp\/products\/\d+(\?[^#\s]{0,400})?$/.test(u);
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'coupang-page') return;
+  port.onMessage.addListener(async msg => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const urls = (Array.isArray(msg.urls) ? msg.urls : []).filter(isProductUrl).slice(0, 3);
+    if (urls.length === 0) return send({ kind: 'error', reason: 'nourls' });
+    const why = [];
+    try {
+      const tabId = await shopTab(why);
+      const pages = [];
+      for (const u of urls) {
+        const [r] = await fetchInShop(tabId, [u]);
+        if (!r) { why.push('noresult'); break; }
+        if (isBlockPage(r)) return send({ kind: 'error', reason: why.concat('blocked:' + r.status).join(','), pages });
+        pages.push({ url: u, status: r.status, html: String(r.text || '').slice(0, 3000000) });
+        if (urls.length > 1) await new Promise(res => setTimeout(res, 2500));
+      }
+      send({ kind: 'done', pages, reason: why.join(',') });
+    } catch (e) {
+      send({ kind: 'error', reason: why.concat('err:' + String((e && e.message) || e).slice(0, 80)).join(',') });
+    }
+  });
+});
+
+// ── 1688 상품 화면 읽기 (옵션별 가격 · 최소 주문 수량) ──
+// 상품 번호 하나를 받아 그 상품 화면을 뒤쪽 탭으로 열고 화면 원문을 돌려준다. 로그인·확인 화면이면 그 탭을 앞으로 내고 사람에게 맡긴다.
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'ali-detail') return;
+  port.onMessage.addListener(async msg => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const id = String(msg.offerId || '');
+    if (!/^\d{6,20}$/.test(id)) return send({ kind: 'error', reason: 'noid' });
+    let tab = null;
+    try {
+      tab = await chrome.tabs.create({ url: 'https://detail.1688.com/offer/' + id + '.html', active: false });
+      await waitLoaded(tab.id, 20000);
+      await new Promise(r => setTimeout(r, 2000));
+      const t = await chrome.tabs.get(tab.id);
+      if (ALI_BLOCK.test(t.url || '')) {
+        try { await chrome.tabs.update(tab.id, { active: true }); } catch { /* 탭이 없다 */ }
+        tab = null;
+        return send({ kind: 'error', reason: 'blocked', blocked: true, message: '1688이 로그인이나 확인을 요청했습니다. 열린 1688 탭에서 풀어 준 뒤 다시 눌러주세요.' });
+      }
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: () => ({ html: document.documentElement.outerHTML.slice(0, 2500000), title: document.title.slice(0, 200) }) });
+      const got = r && r.result;
+      if (!got || !got.html) return send({ kind: 'error', reason: 'empty' });
+      send({ kind: 'done', html: got.html, title: got.title });
+    } catch (e) {
+      send({ kind: 'error', reason: 'err:' + String((e && e.message) || e).slice(0, 80) });
+    } finally {
+      if (tab) { try { await chrome.tabs.remove(tab.id); } catch { /* 이미 닫혔다 */ } }
     }
   });
 });

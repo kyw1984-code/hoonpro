@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "쇼크트리AI",
   "short_name": "쇼크트리AI",
-  "version": "1.4.4",
-  "description": "쇼크트리에서 쿠팡 검색 결과, 쿠팡 윙의 경쟁 상품 판매 데이터, 광고센터 광고비 보고서를 내 크롬으로 바로 가져오고, 상품 사진으로 1688의 같은 상품을 찾습니다.",
+  "version": "1.5.0",
+  "description": "쇼크트리에서 쿠팡 검색 결과, 쿠팡 윙의 판매·정산 데이터, 광고센터 보고서를 내 크롬으로 바로 가져오고, 상품 사진으로 1688의 같은 상품을 찾습니다.",
   "icons": {
     "16": "icons/16.png",
     "48": "icons/48.png",
@@ -23,7 +23,8 @@
   "permissions": [
     "cookies",
     "scripting",
-    "tabs"
+    "tabs",
+    "storage"
   ],
   "host_permissions": [
     "https://wing.coupang.com/*",
@@ -44,6 +45,15 @@
         "content.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.coupang.com/*"
+      ],
+      "js": [
+        "coupangOverlay.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

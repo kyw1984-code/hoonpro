@@ -1,0 +1,55 @@
+// 범용 읽기 — 쇼크트리 화면이 윙·광고센터의 "읽기" 주소를 판매자 크롬으로 읽게 한다.
+// 새 기능마다 확장프로그램을 고치지 않으려고 둔다. 대신 여기서 막을 것을 막는다:
+//  · 윙·광고센터 두 사이트만, 그 사이트 안의 주소만
+//  · GET과 POST만 (PUT·PATCH·DELETE 없음)
+//  · 고치거나 지우거나 돈이 나가는 주소로 보이면 거절 (POST는 더 넓게 거절)
+// 값을 바꾸는 일은 이 길로 하지 않는다.
+const READ_SITES = { wing: 'https://wing.coupang.com', ads: 'https://advertising.coupang.com' };
+const READ_DENY_ANY = /(logout|signout|delete|remove|destroy|password|passwd|otp|withdraw|terminate|unregister)/i;
+const READ_DENY_POST = /(update|modify|save|create|register|cancel|approve|reject|confirm|submit|upload|change|edit|write|send|reply|answer|pay|charge|refund|bank|suspend|resume|pause|activate|deactivate|enable|disable|toggle|bid|budget|apply|request|insert|add|set|put|patch|login|signin|auth|token)/i;
+
+/** 읽어도 되는 요청인지. 되면 { url }, 안 되면 { deny: 이유 } */
+function hoonproReadGuard(site, path, method, body) {
+  const base = READ_SITES[site];
+  if (!base) return { deny: 'site' };
+  if (typeof path !== 'string' || path.length > 1500 || path[0] !== '/' || path[1] === '/' || /[\\\s]/.test(path)) return { deny: 'path' };
+  let u;
+  try { u = new URL(path, base); } catch { return { deny: 'path' }; }
+  if (u.origin !== base) return { deny: 'origin' };
+  const m = String(method || 'GET').toUpperCase();
+  if (m !== 'GET' && m !== 'POST') return { deny: 'method' };
+  // 주소의 낱말로 본다 (settlement 안의 set, address 안의 add 같은 것은 걸리지 않게 낱말 단위로 자른다)
+  const words = decodeURIComponent(u.pathname).split(/[^A-Za-z]+|(?<=[a-z])(?=[A-Z])/).filter(Boolean);
+  if (words.some(w => new RegExp('^' + READ_DENY_ANY.source + '(s|d|ed|ing)?$', 'i').test(w))) return { deny: 'verb' };
+  if (m === 'POST') {
+    if (words.some(w => new RegExp('^' + READ_DENY_POST.source + '(s|d|ed|ing)?$', 'i').test(w))) return { deny: 'verb' };
+    if (body != null && (typeof body !== 'string' || body.length > 20000)) return { deny: 'body' };
+    if (body) { try { JSON.parse(body); } catch { return { deny: 'body' }; } }
+  }
+  return { url: u.href, method: m };
+}
+
+// 그 사이트 화면 안에서 돈다 — 그 화면이 보내는 요청이라 쿠키·출처가 사람이 쓸 때와 같다
+async function hoonproReadInPage(url, method, body) {
+  try {
+    var headers = { accept: 'application/json, text/plain, */*', 'x-requested-with': 'XMLHttpRequest' };
+    var m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+    if (m) headers['x-xsrf-token'] = decodeURIComponent(m[1]);
+    var opt = { method: method, credentials: 'include', headers: headers };
+    if (method === 'POST') { headers['content-type'] = 'application/json'; opt.body = body || '{}'; }
+    var r = await fetch(url, opt);
+    var ct = r.headers.get('content-type') || '';
+    var cd = r.headers.get('content-disposition') || '';
+    var away = new URL(r.url).origin !== location.origin || /login|signin|sso|xauth/i.test(new URL(r.url).pathname);
+    if (away) return { status: r.status, login: true };
+    if (/json|text|xml|csv/i.test(ct) && !cd) {
+      var t = await r.text();
+      return t.length > 4000000 ? { status: r.status, ctype: ct, tooBig: t.length } : { status: r.status, ctype: ct, text: t };
+    }
+    var buf = new Uint8Array(await r.arrayBuffer());
+    if (buf.length > 6000000) return { status: r.status, ctype: ct, tooBig: buf.length };
+    var bin = '';
+    for (var i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return { status: r.status, ctype: ct, file: (cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i) || [])[1] || '', b64: btoa(bin) };
+  } catch (e) { return { status: 0, error: String((e && e.message) || e).slice(0, 80) }; }
+}

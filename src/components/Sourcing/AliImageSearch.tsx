@@ -13,8 +13,8 @@ const EVENT = 'hoonpro-ali-search';
 const RATE_KEY = 'hoonpro_cny_rate';
 
 /** 사진으로 1688 찾기 창을 연다 — 돋보기와 [1688 찾기] 버튼이 같이 쓴다. id는 고른 가격을 돌려줄 상품 번호 */
-export function openAliSearch(target: { image: string; name: string; price?: number; id?: string }): void {
-  if (target.image) window.dispatchEvent(new CustomEvent(EVENT, { detail: target }));
+export function openAliSearch(target: { image: string; name: string; price?: number; id?: string }, channel = ''): void {
+  if (target.image) window.dispatchEvent(new CustomEvent(EVENT + channel, { detail: target }));
 }
 
 /** 상품 사진 위에 얹는 돋보기 버튼. 부모(a·div)에 `relative group/ali`가 있어야 한다 */
@@ -38,7 +38,7 @@ const soldNumber = (v: string): number => { const m = String(v || '').match(/([\
 /**
  * onPick: 결과에서 상품 하나를 골랐을 때 (위안 가격, 원화 환산). 주면 카드마다 [pickLabel] 버튼이 뜬다.
  */
-export function AliSearchHost({ onPick, pickLabel = '원가로 넣기' }: { onPick?: (target: Target, item: AliItem, cny: number, krw: number) => void; pickLabel?: string } = {}) {
+export function AliSearchHost({ onPick, pickLabel = '원가로 넣기', channel = '' }: { onPick?: (target: Target, item: AliItem, cny: number, krw: number) => void; pickLabel?: string; /** 같은 화면에 창이 둘일 때 서로 섞이지 않게 나누는 이름 */ channel?: string } = {}) {
   const [sort, setSort] = useState<Sort>('similar');
   const [onePerShop, setOnePerShop] = useState(false);
   const [ko, setKo] = useState<Record<string, string>>({});
@@ -73,8 +73,8 @@ export function AliSearchHost({ onPick, pickLabel = '원가로 넣기' }: { onPi
 
   useEffect(() => {
     const on = (e: Event) => { const d = (e as CustomEvent).detail as Target; if (d?.image) { setTarget(d); void run(d); } };
-    window.addEventListener(EVENT, on);
-    return () => window.removeEventListener(EVENT, on);
+    window.addEventListener(EVENT + channel, on);
+    return () => window.removeEventListener(EVENT + channel, on);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

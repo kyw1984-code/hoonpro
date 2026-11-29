@@ -26,7 +26,7 @@
       return;
     }
     if (d.type === 'wing-probe-stop') { var open = probes[d.requestId]; if (open) { try { open.postMessage({ stop: true }); } catch (e) { /* 이미 끝났다 */ } } return; }
-    if (['wing-probe', 'wing-stats', 'ad-report', 'coupang-search', 'coupang-reviews', 'coupang-autocomplete', 'wing-insight', 'ali-probe', 'ali-image-search'].indexOf(d.type) < 0) return;
+    if (['site-read', 'coupang-page', 'ali-detail', 'wing-probe', 'wing-stats', 'ad-report', 'coupang-search', 'coupang-reviews', 'coupang-autocomplete', 'wing-insight', 'ali-probe', 'ali-image-search'].indexOf(d.type) < 0) return;
 
     var port = chrome.runtime.connect({ name: d.type });
     if (d.type === 'wing-probe') probes[d.requestId] = port;
@@ -43,7 +43,11 @@
     else if (d.type === 'coupang-reviews') port.postMessage({ urls: Array.isArray(d.urls) ? d.urls.slice(0, 6) : [], referer: String(d.referer || '').slice(0, 300) });
     else if (d.type === 'coupang-autocomplete') port.postMessage({ keywords: Array.isArray(d.keywords) ? d.keywords.slice(0, 14) : [] });
     else if (d.type === 'wing-insight') port.postMessage({});
-    else if (d.type === 'ali-probe' || d.type === 'wing-probe') port.postMessage({});
+    else if (d.type === 'ali-probe') port.postMessage({});
+    else if (d.type === 'wing-probe') port.postMessage({ site: d.site === 'ads' ? 'ads' : 'wing' });
+    else if (d.type === 'site-read') port.postMessage({ site: String(d.site || ''), requests: Array.isArray(d.requests) ? d.requests.slice(0, 20) : [] });
+    else if (d.type === 'coupang-page') port.postMessage({ urls: Array.isArray(d.urls) ? d.urls.slice(0, 3) : [] });
+    else if (d.type === 'ali-detail') port.postMessage({ offerId: String(d.offerId || '').slice(0, 20) });
     else if (d.type === 'ali-image-search') port.postMessage({ imageUrl: String(d.imageUrl || '').slice(0, 600) });
     else if (d.type === 'coupang-search') port.postMessage({ keyword: String(d.keyword || '').slice(0, 100), page: Number(d.page) || 1 });
     else port.postMessage({ days: Number(d.days) || 30 });
