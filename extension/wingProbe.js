@@ -8,17 +8,25 @@
   // 값 그대로 적어도 되는 항목 (쪽 번호·정렬 같은 설정값). 나머지는 자료형과 길이만 적는다
   var PLAIN = /^(page|size|pageSize|pageNumber|pageNo|perPage|limit|offset|sort|sortBy|order|orderBy|type|unit|tab|locale|dateType|searchType|periodType|viewType|format|fileType)$/i;
   var mask = function (s) { return String(s).replace(/\d{5,}/g, '#').replace(/[0-9a-f]{8}-[0-9a-f-]{20,}/gi, '#').replace(/[^\x00-\x7F]+/g, '~'); };
-  var kind = function (v) {
+  var ENUM_KEY = /(type|status|state|code|kind|mode|method|unit|locale|result|reason|category)$/i;
+  var kind = function (v, k) {
     if (v === null) return 'null';
     if (Array.isArray(v)) return 'arr' + v.length + (v.length ? '<' + kind(v[0]) + '>' : '');
-    if (typeof v === 'string') return /^\d{4}-\d{2}-\d{2}$/.test(v) ? 'date10' : /^\d{4}-\d{2}-\d{2}[T ]/.test(v) ? 'datetime' + v.length : /^\d{8}$/.test(v) ? 'ymd8' : /^\d{10,13}$/.test(v) ? 'digits' + v.length : 's' + v.length;
+    if (typeof v === 'string') {
+      // 날짜는 값 대신 생김새만 (숫자를 d로 바꾼다) — 어떤 모양으로 보내야 하는지 알려고
+      if (/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(v)) return 'date<' + v.replace(/\d/g, 'd') + '>';
+      // 대문자 낱말로만 된 짧은 값은 정해진 선택지 이름이다 (예: PAYMENT, WAREHOUSING_SHIPPING) — 사람·상품 정보가 아니라 그대로 적는다
+      // (항목 이름이 type·status 같은 것일 때만 — 대문자로 된 상표·상품명이 섞여 들지 않게)
+      if (k && ENUM_KEY.test(k) && /^[A-Z]{2,}(_[A-Z]+)*$/.test(v) && v.length <= 40) return 'enum<' + v + '>';
+      return /^\d{8}$/.test(v) ? 'ymd8' : /^\d{10,13}$/.test(v) ? 'digits' + v.length : 's' + v.length;
+    }
     if (typeof v === 'object') return 'obj';
     return typeof v;
   };
   var keyName = function (k) { k = String(k); return /^\d{4,}$/.test(k) ? '#' : k.length > 32 || /^eyJ/.test(k) ? 'k' + k.length : k; };
   var keysOf = function (o) {
     var out = [];
-    try { Object.keys(o).slice(0, 30).forEach(function (k) { var v = o[k]; out.push(keyName(k) + ':' + (PLAIN.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v).length <= 20 ? mask(v) : kind(v))); }); } catch (e) { /* 못 읽으면 비워 둔다 */ }
+    try { Object.keys(o).slice(0, 30).forEach(function (k) { var v = o[k]; out.push(keyName(k) + ':' + (PLAIN.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v).length <= 20 ? mask(v) : kind(v, k))); }); } catch (e) { /* 못 읽으면 비워 둔다 */ }
     return out.join(',');
   };
   var parseMaybe = function (s) { try { var j = JSON.parse(s); return j && typeof j === 'object' ? j : null; } catch (e) { return null; } };
@@ -26,7 +34,7 @@
     var q = [];
     x.searchParams.forEach(function (v, k) {
       var inner = parseMaybe(v);
-      q.push(keyName(k) + '=' + (inner ? '{' + keysOf(inner) + '}' : PLAIN.test(k) && v.length <= 20 ? mask(v) : kind(v)));
+      q.push(keyName(k) + '=' + (inner ? '{' + keysOf(inner) + '}' : PLAIN.test(k) && v.length <= 20 ? mask(v) : kind(v, k)));
     });
     return q.slice(0, 30).join('&');
   };
@@ -44,7 +52,7 @@
         if (j) {
           // 한 단계 안쪽까지 본다 (검색 조건이 안쪽 객체에 들어 있는 경우가 많다)
           var parts = [];
-          Object.keys(j).slice(0, 30).forEach(function (k) { var v = j[k]; parts.push(keyName(k) + ':' + (v && typeof v === 'object' && !Array.isArray(v) ? '{' + keysOf(v) + '}' : PLAIN.test(k) && String(v).length <= 20 ? mask(v) : kind(v))); });
+          Object.keys(j).slice(0, 30).forEach(function (k) { var v = j[k]; parts.push(keyName(k) + ':' + (v && typeof v === 'object' && !Array.isArray(v) ? '{' + keysOf(v) + '}' : PLAIN.test(k) && String(v).length <= 20 ? mask(v) : kind(v, k))); });
           return 'json{' + parts.join(',') + '}';
         }
         var p = new URLSearchParams(b), u = [];
@@ -58,11 +66,11 @@
   var shape = function (text) {
     try {
       var j = JSON.parse(String(text || '').trim());
-      var d = function (n, depth) {
+      var d = function (n, depth, k) {
         if (n === null) return 'null';
-        if (Array.isArray(n)) return '[' + n.length + (n.length ? ':' + d(n[0], depth + 1) : '') + ']';
-        if (typeof n === 'object') return depth > 5 ? '{}' : '{' + Object.keys(n).slice(0, 40).map(function (k) { return keyName(k) + ':' + d(n[k], depth + 1); }).join(',') + '}';
-        return typeof n === 'string' ? kind(n) : typeof n;
+        if (Array.isArray(n)) return '[' + n.length + (n.length ? ':' + d(n[0], depth + 1, k) : '') + ']';
+        if (typeof n === 'object') return depth > 5 ? '{}' : '{' + Object.keys(n).slice(0, 40).map(function (key) { return keyName(key) + ':' + d(n[key], depth + 1, key); }).join(',') + '}';
+        return typeof n === 'string' ? kind(n, k) : typeof n;
       };
       return d(j, 0).slice(0, 2400);
     } catch (e) { return 'notjson:' + String(text || '').length; }
@@ -77,16 +85,18 @@
       if (/log|track|beacon|sentry|analytics|gtm|pixel|rum|metric/i.test(x.host + x.pathname) && how !== 'link') return;
       // 정산과 상관없는 것들 — 보안 점검, 공통 틀, 첫 화면의 카드 (이것들이 기록 칸을 다 채웠다, 2026-11 첫 진단)
       if (how === 'xhr' || how === 'fetch') {
-        if (/icg-in\.com$|^ljc\./i.test(x.host)) return;
+        if (/icg-in\.com$|^ljc\.|fullstory\.com$/i.test(x.host)) return;
         if (/^\/winglayout\/|\/home-?cards?\/|\/card\/|\/homecard\/|\/cards\/|nudg|\/graphql$/i.test(x.pathname)) return;
         if (/^(\/[A-Za-z0-9_-]{2,12}){6,}$/.test(x.pathname) && !/tenants|api/i.test(x.pathname)) return;
         if (location.pathname === '/') return;
       }
       var path = mask(x.pathname);
-      var key = how + method + x.host + path;
+      var r = text == null ? (extra || '') : shape(text);
+      // 같은 주소라도 응답의 생김새가 다르면 따로 담는다 (빈 목록 다음에 온 찬 목록을 놓치지 않게)
+      var key = how + method + x.host + path + '|' + r.length + r.slice(0, 200);
       seen[key] = (seen[key] || 0) + 1;
-      if (seen[key] > 2) return;
-      send({ how: how, m: method, u: x.host + path, q: query(x), s: status, c: String(ctype || '').slice(0, 60), b: bodyShape(body), r: text == null ? (extra || '') : shape(text), at: here() });
+      if (seen[key] > 1) return;
+      send({ how: how, m: method, u: x.host + path, q: query(x), s: status, c: String(ctype || '').slice(0, 60), b: bodyShape(body), r: r, at: here() });
     } catch (e) { /* 위와 같다 */ }
   };
 

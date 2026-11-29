@@ -605,7 +605,7 @@ chrome.runtime.onMessage.addListener(msg => {
   // 같은 요청은 화면을 여러 번 열어도 두 번까지만 담는다 (누른 버튼·이름표는 그대로 담는다)
   const r = msg.rec;
   if (r.how === 'xhr' || r.how === 'fetch' || r.how === 'page') {
-    const key = r.how + r.m + r.u;
+    const key = r.how + r.m + r.u + '|' + String(r.r || '').length + String(r.r || '').slice(0, 200);
     wingSeen[key] = (wingSeen[key] || 0) + 1;
     if (wingSeen[key] > 2) return;
   }
