@@ -135,7 +135,7 @@ export function runCoupangSearchViaExtension(keyword: string, ms = 50_000, page 
 // 2026-11-29 스토어에 1.4.3이 게시돼 스토어 설치로 바꿨다. 스토어 심사 전인 새 버전을 급히 돌려야 하면 false로 되돌린다.
 export const EXT_VIA_STORE = true;
 /** 내려받는 파일의 버전. 주소에 붙여 브라우저가 예전에 받아 둔 파일을 다시 쓰지 않게 한다 — 확장프로그램을 새로 묶을 때 함께 올린다 */
-export const EXT_FILE_VERSION = '1.4.4';
+export const EXT_FILE_VERSION = '1.5.0';
 export const EXT_INSTALL_URL = EXT_VIA_STORE ? EXT_STORE_URL : `/hoonpro-extension.zip?v=${EXT_FILE_VERSION}`;
 export const EXT_INSTALL_LABEL = EXT_VIA_STORE ? '크롬 웹스토어에서 설치' : '확장프로그램 내려받기';
 export const EXT_INSTALL_STEPS: string[] = EXT_VIA_STORE
@@ -351,7 +351,7 @@ export const EXT_WING_PROBE_MIN = '1.4.4';
  * 윙 정산 진단 — 확장프로그램이 윙 탭을 열고, 사람이 로켓그로스 정산·입출고비 화면을 여는 동안 화면이 부른
  * 요청의 주소·항목 이름·응답 생김새만 모아 온다 (값은 모으지 않는다). stop()을 부르면 그때까지의 기록으로 끝낸다.
  */
-export function runWingProbeViaExtension(onProgress: (step: string, count: number) => void): { done: Promise<{ requests: unknown[] }>; stop: () => void } {
+export function runWingProbeViaExtension(onProgress: (step: string, count: number) => void, site: 'wing' | 'ads' = 'wing'): { done: Promise<{ requests: unknown[] }>; stop: () => void } {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const done = new Promise<{ requests: unknown[] }>((resolve, reject) => {
     const onMsg = (ev: MessageEvent) => {
@@ -364,9 +364,56 @@ export function runWingProbeViaExtension(onProgress: (step: string, count: numbe
     const timer = setTimeout(() => { cleanup(); reject(new Error('11분 안에 끝나지 않았습니다. 다시 눌러주세요.')); }, 660_000);
     const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
     window.addEventListener('message', onMsg);
-    window.postMessage({ hoonproExt: true, type: 'wing-probe', requestId }, window.location.origin);
+    window.postMessage({ hoonproExt: true, type: 'wing-probe', requestId, site }, window.location.origin);
   });
   return { done, stop: () => window.postMessage({ hoonproExt: true, type: 'wing-probe-stop', requestId }, window.location.origin) };
+}
+
+/** 범용 읽기(윙·광고센터) · 쿠팡 상품 화면 · 1688 상품 화면을 읽을 수 있는 최소 버전 */
+export const EXT_READ_MIN = '1.5.0';
+
+/** 확장프로그램에 일을 맡기고 끝(done)·오류(error)를 기다린다 */
+function askExtension<T>(type: string, payload: Record<string, unknown>, ms: number, onProgress?: (d: any) => void): Promise<T> {
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise<T>((resolve, reject) => {
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data;
+      if (ev.source !== window || !d?.hoonproExtReply || d.requestId !== requestId) return;
+      if (d.kind === 'progress') onProgress?.(d);
+      else if (d.kind === 'done') { cleanup(); resolve(d as T); }
+      else if (d.kind === 'error') { cleanup(); reject(Object.assign(new Error(d.message || '확장프로그램이 읽지 못했습니다.'), { reason: String(d.reason || ''), blocked: d.blocked === true })); }
+    };
+    const timer = setTimeout(() => { cleanup(); reject(Object.assign(new Error('시간 안에 끝나지 않았습니다. 다시 눌러주세요.'), { reason: 'timeout' })); }, ms);
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ hoonproExt: true, type, requestId, ...payload }, window.location.origin);
+  });
+}
+
+export interface SiteReadRequest { path: string; method?: 'GET' | 'POST'; body?: string }
+export interface SiteReadResult { status: number; ctype?: string; text?: string; b64?: string; file?: string; login?: boolean; tooBig?: number; error?: string }
+/**
+ * 윙·광고센터의 읽기 주소를 판매자 크롬으로 읽는다 (한 번에 20개까지, 차례로).
+ * 고치거나 지우는 주소는 확장프로그램이 거절한다 (extension/siteRead.js) — 읽기에만 쓴다.
+ */
+export async function readSiteViaExtension(site: 'wing' | 'ads', requests: SiteReadRequest[], onProgress?: (done: number, total: number) => void): Promise<SiteReadResult[]> {
+  if (!versionAtLeast(extensionVersion(), EXT_READ_MIN)) throw Object.assign(new Error(`확장프로그램 ${EXT_READ_MIN} 이상이 필요합니다.`), { reason: 'version' });
+  const got = await askExtension<{ results: SiteReadResult[] }>('site-read', { site, requests }, 120_000, d => onProgress?.(Number(d.done) || 0, Number(d.total) || 0));
+  return Array.isArray(got.results) ? got.results : [];
+}
+
+/** 쿠팡 상품 화면(최대 3개)의 원문을 판매자 크롬으로 읽는다. 쿠팡 간격·하루 횟수 제한(coupangExtHold)은 부르는 쪽이 지킨다 */
+export async function readCoupangPagesViaExtension(urls: string[]): Promise<Array<{ url: string; status: number; html: string }>> {
+  if (!versionAtLeast(extensionVersion(), EXT_READ_MIN)) throw Object.assign(new Error(`확장프로그램 ${EXT_READ_MIN} 이상이 필요합니다.`), { reason: 'version' });
+  const got = await askExtension<{ pages: Array<{ url: string; status: number; html: string }> }>('coupang-page', { urls }, 60_000);
+  return Array.isArray(got.pages) ? got.pages : [];
+}
+
+/** 1688 상품 화면의 원문을 판매자 크롬으로 읽는다 (옵션별 가격·최소 주문 수량용). 1688 간격 제한(aliSearchHold)은 부르는 쪽이 지킨다 */
+export async function readAliDetailViaExtension(offerId: string): Promise<{ html: string; title: string }> {
+  if (!versionAtLeast(extensionVersion(), EXT_READ_MIN)) throw Object.assign(new Error(`확장프로그램 ${EXT_READ_MIN} 이상이 필요합니다.`), { reason: 'version' });
+  const got = await askExtension<{ html: string; title: string }>('ali-detail', { offerId }, 60_000);
+  return { html: String(got.html || ''), title: String(got.title || '') };
 }
 
 /** 사진으로 1688 상품을 찾을 수 있는 최소 버전 */

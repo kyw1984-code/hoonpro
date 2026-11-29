@@ -23,6 +23,7 @@ if (typeof window !== 'undefined') {
 import { TagAI } from './components/Tag/TagAI';
 import { AliProbe } from './components/AliProbe';
 import { WingProbe } from './components/WingProbe';
+import { AliSearchHost, openAliSearch } from './components/Sourcing/AliImageSearch';
 import { ExtInstallGuideHost } from './components/ExtInstallGuide';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
 import { SourcingFinder } from './components/SourcingFinder';
@@ -180,6 +181,14 @@ export default function App() {
   // ?ali-probe=1 — 1688 연결 진단 창을 띄운다 (운영자용)
   const [aliProbe, setAliProbe] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ali-probe') === '1');
   const [wingProbe, setWingProbe] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wing-probe') === '1');
+  // 쿠팡 화면의 [1688 찾기] 버튼(확장프로그램)으로 들어온 경우 — 주소에 붙은 사진으로 바로 찾는다
+  const [aliLink] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const q = new URLSearchParams(window.location.search);
+    const image = q.get('ali') || '';
+    if (!/^https:\/\/[a-z0-9.-]+\.coupangcdn\.com\//i.test(image)) return null;
+    return { image, name: (q.get('aliname') || '쿠팡 상품').slice(0, 80) };
+  });
   // 왼쪽 메뉴 접기(아이콘만) — 표를 넓게 볼 때. 고른 상태를 기억한다
   const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch { return false; }
@@ -534,6 +543,7 @@ export default function App() {
               <ExtInstallGuideHost />
               {aliProbe && <AliProbe onClose={() => setAliProbe(false)} />}
               {wingProbe && <WingProbe onClose={() => setWingProbe(false)} />}
+              {aliLink && <AliDeepLink target={aliLink} />}
               {/* 공지사항 — 업데이트·점검 안내. 사용 방법 왼쪽, 늘 같은 자리 */}
               <Notices compact className="sm:hidden" />
               <Notices className="hidden sm:flex" />
@@ -627,4 +637,16 @@ export default function App() {
         </div>
     </div>
   );
+}
+
+/** 주소에 붙어 온 사진으로 1688 찾기 창을 한 번 연다 (확장프로그램이 화면에 실릴 시간을 조금 준다) */
+function AliDeepLink({ target }: { target: { image: string; name: string } }) {
+  useEffect(() => {
+    const t = setTimeout(() => {
+      openAliSearch(target, ':link');
+      try { const u = new URL(window.location.href); u.searchParams.delete('ali'); u.searchParams.delete('aliname'); window.history.replaceState(null, '', u.toString()); } catch { /* 주소를 못 고쳐도 창은 연다 */ }
+    }, 600);
+    return () => clearTimeout(t);
+  }, [target]);
+  return <AliSearchHost channel=":link" />;
 }
