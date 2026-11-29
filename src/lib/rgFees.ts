@@ -17,6 +17,7 @@
  * 틀릴 수 있으므로 화면에서 늘 바꿀 수 있게 한다.
  */
 import data from '../data/rgFees.json';
+import { guessFeeGroup } from './rgFeeGuess';
 
 export type FeeKind = 'low' | 'promo' | 'list';
 type Six = (number | null)[] | null;
@@ -100,6 +101,17 @@ export function matchGroup(categoryPath: string | null | undefined): string | nu
     if (s > bestScore) { best = g; bestScore = s; }
   }
   return groupKey(best);
+}
+
+/**
+ * 그 상품의 요금표 묶음을 고른다. 쿠팡 카테고리 경로로 고를 수 있으면 그것(category),
+ * 아니면 검색 키워드·상품명·경로에 든 말로 짐작한다(guess). 못 고르면 null.
+ */
+export function pickGroup(categoryPath: string | null | undefined, texts: Array<string | null | undefined>): { key: string; by: 'category' | 'guess' } | null {
+  const k = matchGroup(categoryPath);
+  if (k) return { key: k, by: 'category' };
+  const g = guessFeeGroup(RG_GROUPS, [...texts, categoryPath]);
+  return g ? { key: groupKey(g), by: 'guess' } : null;
 }
 
 export const FEE_KIND_LABEL: Record<FeeKind, string> = { low: '저가 전용할인가', promo: '프로모션가', list: '정가' };

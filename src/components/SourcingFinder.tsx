@@ -1630,6 +1630,7 @@ export function SourcingFinder() {
                     product={selectedProduct}
                     monthlySales={selectedProduct ? wingStats[selectedProduct.productId]?.sales28 ?? null : null}
                     category={selectedProduct ? wingStats[selectedProduct.productId]?.category ?? null : null}
+                    keyword={activeKeyword ?? ''}
                   />
                 </div>
               </motion.div>

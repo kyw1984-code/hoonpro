@@ -6,6 +6,7 @@
  * 실제 사이즈가 더 크면 비용도 더 크므로, 정확히 하려면 [원가 입력]에 직접 적는다(적은 값이 먼저다).
  */
 import { RG_XS_GROUPS, RG_XS_LOW_UNDER, RG_XS_PROMO_UNTIL, type XsGroup } from './rgFeeXsData.js';
+import { guessFeeGroup } from './rgFeeGuess.js';
 
 const kstDate = (d: Date) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 
@@ -48,7 +49,7 @@ export interface XsFee {
   /** 개당 입출고비 + 배송비, VAT 포함 (쿠팡이 실제로 떼는 돈) */
   perUnit: number;
   /** table = 그 상품의 카테고리로 찾음 · typical = 카테고리를 몰라 같은 판매가의 가장 흔한 값으로 잡음 */
-  source: 'table' | 'typical';
+  source: 'table' | 'guess' | 'typical';
   group: string | null;
 }
 
@@ -56,12 +57,18 @@ export interface XsFee {
  * 그 상품의 극소형 입출고비 + 배송비 (VAT 포함, 개당).
  * 카테고리를 알면 그 묶음의 값, 모르면 같은 판매가 구간에서 가장 많은 묶음이 쓰는 값.
  */
-export function xsFulfillment(categoryPath: string | null | undefined, price: number, on = new Date()): XsFee | null {
+export function xsFulfillment(categoryPath: string | null | undefined, price: number, on = new Date(), productName = ''): XsFee | null {
   if (!(price > 0)) return null;
   const g = matchXsGroup(categoryPath);
   if (g) {
     const v = feeIn(g, price, on);
     if (v != null) return { perUnit: Math.round(v * 1.1), source: 'table', group: `${g.g1}/${g.g2}` };
+  }
+  // 카테고리를 모르면 상품명에 든 말로 묶음을 짐작한다 (니트 → 의류, 무드등 → 홈데코 …)
+  const guessed = guessFeeGroup(RG_XS_GROUPS, [productName, categoryPath]);
+  if (guessed) {
+    const v = feeIn(guessed, price, on);
+    if (v != null) return { perUnit: Math.round(v * 1.1), source: 'guess', group: `${guessed.g1}/${guessed.g2}` };
   }
   const count = new Map<number, number>();
   for (const x of RG_XS_GROUPS) { const v = feeIn(x, price, on); if (v != null) count.set(v, (count.get(v) ?? 0) + 1); }
