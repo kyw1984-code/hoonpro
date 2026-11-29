@@ -58,7 +58,7 @@ async function hoonproReadInPage(url, method, body) {
 }
 
 // 쇼크트리 서버의 서명 공개 키 (ECDSA P-256). 서버의 짝 키로 서명한 요청만 읽는다.
-const READ_PUBLIC_KEYS = ['__READ_PUB__'];
+const READ_PUBLIC_KEYS = ['MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEZhl606520yPPPiKYidlNXhQT7XjFFjbW9LGi2lJXDFI/XH83VB25zqL1N47RFIHXo8lSEMD9BVAO6/gaEZGJg=='];
 const READ_ORIGINS = ['https://hoonproai.com', 'https://www.hoonproai.com'];
 const READ_DAILY_MAX = 300;
 let readKeys = null;
