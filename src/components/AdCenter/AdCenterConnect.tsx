@@ -24,7 +24,7 @@ import { coupangApi, sinceText } from '../../lib/coupang';
 const DAY_CHOICES = [30, 90, 180, 365] as const;
 
 
-export function AdCenterConnect({ compact = false }: { compact?: boolean }) {
+export function AdCenterConnect({ compact = false, bookmarkOnly = false }: { compact?: boolean; /** 확장프로그램 버튼을 감추고 즐겨찾기 방법만 보여 준다 (광고분석AI의 [다른 방법]) */ bookmarkOnly?: boolean }) {
   const [days, setDays] = useState<number>(AD_COLLECT_DAYS);
   const bookmarklet = useMemo(() => buildAdBookmarklet(window.location.origin, days), [days]);
   const [copied, setCopied] = useState(false);
@@ -137,7 +137,7 @@ export function AdCenterConnect({ compact = false }: { compact?: boolean }) {
         이미 받아 둔 날짜는 덮어쓰기만 하므로 여러 번 눌러도 광고비가 두 번 잡히지 않습니다.
       </p>
 
-      {ext ? (
+      {bookmarkOnly ? null : ext ? (
         <div className="mt-3 rounded-control border border-accent bg-accent-soft px-3.5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => void fetchViaExtension()} disabled={!!extBusy}
@@ -157,7 +157,7 @@ export function AdCenterConnect({ compact = false }: { compact?: boolean }) {
           를 설치하면 광고센터에 가지 않고 이 화면에서 버튼 하나로 가져옵니다. 설치한 뒤 같은 크롬에서 광고센터에 로그인해 두세요.
         </p>
       )}
-      {ext && <p className="mt-3 text-[11.5px] font-semibold text-ink-3">또는 즐겨찾기로</p>}
+      {ext && !bookmarkOnly && <p className="mt-3 text-[11.5px] font-semibold text-ink-3">또는 즐겨찾기로</p>}
 
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         {/* href가 javascript: 라 클릭은 막고 드래그만 살린다. 여기서 실행되면 광고센터가 아니라고 안내만 뜬다 */}
