@@ -21,6 +21,7 @@ if (typeof window !== 'undefined') {
   }
 }
 import { TagAI } from './components/Tag/TagAI';
+import { AliProbe } from './components/AliProbe';
 import { ExtInstallGuideHost } from './components/ExtInstallGuide';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
 import { SourcingFinder } from './components/SourcingFinder';
@@ -175,6 +176,8 @@ const initialTab = (): Tab => {
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(getUser);
   const [activeTab, setActiveTab] = useState<Tab>(initialTab);
+  // ?ali-probe=1 — 1688 연결 진단 창을 띄운다 (운영자용)
+  const [aliProbe, setAliProbe] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ali-probe') === '1');
   // 왼쪽 메뉴 접기(아이콘만) — 표를 넓게 볼 때. 고른 상태를 기억한다
   const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch { return false; }
@@ -527,6 +530,7 @@ export default function App() {
               {/* 확장프로그램 · 쿠팡윙 · 광고센터 연결 표시등 */}
               <ExtStatus />
               <ExtInstallGuideHost />
+              {aliProbe && <AliProbe onClose={() => setAliProbe(false)} />}
               {/* 공지사항 — 업데이트·점검 안내. 사용 방법 왼쪽, 늘 같은 자리 */}
               <Notices compact className="sm:hidden" />
               <Notices className="hidden sm:flex" />

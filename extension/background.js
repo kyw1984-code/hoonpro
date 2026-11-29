@@ -341,3 +341,54 @@ chrome.runtime.onConnect.addListener(port => {
     }
   });
 });
+
+// ── 1688 연결 진단 ──
+// "대표 이미지로 1688 유사 상품 찾기"를 만들려면 1688 화면이 이미지 검색 때 어떤 주소를 부르는지 알아야 한다.
+// 진단을 켠 3분 동안만 1688 화면에 기록기를 넣고, 사람이 이미지 검색을 한 번 하면 그때 오간 요청의
+// 주소·항목 이름·응답의 생김새만 모아 돌려준다. 값(쿠키·토큰·이미지·상품 내용)은 모으지 않는다.
+const ALI_MATCH = ['https://*.1688.com/*'];
+let aliRecs = null;
+chrome.runtime.onMessage.addListener(msg => {
+  if (msg && msg.type === 'ali-rec' && aliRecs && aliRecs.length < 120 && msg.rec) aliRecs.push(msg.rec);
+});
+async function aliUnregister() {
+  try { await chrome.scripting.unregisterContentScripts({ ids: ['hp-ali-probe', 'hp-ali-relay'] }); } catch { /* 넣은 적이 없다 */ }
+}
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'ali-probe') return;
+  let alive = true;
+  port.onDisconnect.addListener(() => { alive = false; });
+  port.onMessage.addListener(async () => {
+    const send = m => { try { port.postMessage(m); } catch { /* 페이지가 닫혔다 */ } };
+    const back = port.sender && port.sender.tab ? port.sender.tab.id : null;
+    try {
+      await aliUnregister();
+      aliRecs = [];
+      await chrome.scripting.registerContentScripts([
+        { id: 'hp-ali-relay', matches: ALI_MATCH, js: ['aliRelay.js'], runAt: 'document_start', allFrames: true },
+        { id: 'hp-ali-probe', matches: ALI_MATCH, js: ['aliProbe.js'], runAt: 'document_start', world: 'MAIN', allFrames: true },
+      ]);
+      const tab = await chrome.tabs.create({ url: 'https://www.1688.com/', active: true });
+      send({ kind: 'progress', step: '1688 화면에서 검색창의 카메라 버튼으로 상품 사진을 올려 이미지 검색을 한 번 해 주세요 (3분 안에)' });
+      const until = Date.now() + 180000;
+      let resultAt = 0;
+      while (alive && Date.now() < until) {
+        await new Promise(r => setTimeout(r, 1500));
+        // 이미지 검색 결과로 보이는 요청이 잡히고 12초가 지나면 끝낸다 (뒤따르는 요청까지 담으려고)
+        if (!resultAt && aliRecs.some(r => /image/i.test(r.u + r.q) && /search|offer|youyuan/i.test(r.u + r.q))) resultAt = Date.now();
+        if (resultAt && Date.now() - resultAt > 12000) break;
+        send({ kind: 'progress', step: resultAt ? '이미지 검색을 확인했습니다. 마무리하는 중…' : '1688에서 이미지 검색을 기다리는 중… (기록 ' + aliRecs.length + '건)' });
+      }
+      const requests = aliRecs.slice();
+      aliRecs = null;
+      await aliUnregister();
+      if (back != null) { try { await chrome.tabs.update(back, { active: true }); } catch { /* 탭이 없으면 그대로 둔다 */ } }
+      void tab;
+      send({ kind: 'done', requests, found: Boolean(resultAt) });
+    } catch (e) {
+      aliRecs = null;
+      await aliUnregister();
+      send({ kind: 'error', message: '1688 진단 중 오류: ' + (e && e.message ? e.message : String(e)) });
+    }
+  });
+});

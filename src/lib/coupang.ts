@@ -690,6 +690,8 @@ export const coupangApi = {
   }) => request<{ ok: true; id: string }>('growth-inbound-save', { method: 'POST', body }),
   growthInboundDelete: (id: string) => request<{ ok: true }>('growth-inbound-delete', { method: 'POST', body: { id } }),
   /** 윙 즐겨찾기가 기록한 페이지 요청 경로(값 없음) — 서버 로그에만 남긴다 */
+  /** 확장프로그램 진단 기록을 서버 로그에 남긴다 (1688 연결 진단) */
+  extCapture: (body: { kind: string; found: boolean; ext: string; requests: unknown[] }) => request<{ ok: true; count: number }>('ext-capture', { method: 'POST', body }),
   wingCapture: (body: { page: string; ok: boolean; requests: unknown[] }) =>
     request<{ ok: true }>('wing-capture', { method: 'POST', body }),
   /** 쿠팡 판매분석 파일(옵션별)의 그로스 취소를 그 날짜 매출에 반영 */
