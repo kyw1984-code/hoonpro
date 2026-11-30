@@ -728,13 +728,83 @@ async function briefingLeadMonths(userId: string | undefined): Promise<number> {
   }
 }
 
+/**
+ * 키워드별 "검색으로 팔리는 몫" — 그 키워드의 쿠팡 검색 결과에서 광고 자리가 아닌 상품이 가져간 매출의 비중.
+ *
+ * 근거는 두 가지를 맞댄 것이다: 최근 30일 안에 분석한 검색 결과(sourcing_product_obs — 광고 자리 여부)와,
+ * 회원들이 [데이터 가져오기]로 받아 둔 윙의 28일 판매량·판매가(sourcing_wing_stats).
+ * 판매량을 아는 상품이 절반이 안 되는 키워드는 넣지 않는다 — 몇 개만 보고 비중을 말할 수 없다.
+ * 광고 자리에 나온 상품이 검색으로도 판 몫은 가를 수 없어 광고 쪽으로 센다 (보수적으로 잡은 값이다).
+ */
+async function keywordSearchShare(): Promise<Map<string, { organicPct: number; revenue: number; products: number; known: number; at: string }>> {
+  const out = new Map<string, { organicPct: number; revenue: number; products: number; known: number; at: string }>();
+  if (!supabase) return out;
+  try {
+    const since = new Date(Date.now() - 30 * 86400_000).toISOString();
+    const obs: any[] = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data } = await supabase.from("sourcing_product_obs").select("keyword, product_id, is_ad, snapshot_at")
+        .gte("snapshot_at", since).order("snapshot_at", { ascending: false }).range(from, from + 999);
+      if (!data || data.length === 0) break;
+      obs.push(...data);
+      if (data.length < 1000) break;
+    }
+    // 키워드마다 가장 최근 분석 한 번만 본다
+    const latest = new Map<string, string>();
+    for (const o of obs) if (!latest.has(o.keyword)) latest.set(o.keyword, o.snapshot_at);
+    const rows = obs.filter(o => latest.get(o.keyword) === o.snapshot_at);
+    const ids = [...new Set(rows.map(r => String(r.product_id)))];
+    const wing = new Map<string, number>();
+    for (let i = 0; i < ids.length; i += 300) {
+      const { data } = await supabase.from("sourcing_wing_stats").select("product_id, sales28, sale_price").in("product_id", ids.slice(i, i + 300));
+      for (const w of data ?? []) { const rev = (Number(w.sales28) || 0) * (Number(w.sale_price) || 0); if (w.sales28 != null) wing.set(String(w.product_id), Math.max(wing.get(String(w.product_id)) ?? 0, rev)); }
+    }
+    const agg = new Map<string, { n: number; known: number; rev: number; organic: number }>();
+    for (const r of rows) {
+      const a = agg.get(r.keyword) ?? { n: 0, known: 0, rev: 0, organic: 0 };
+      a.n += 1;
+      const rev = wing.get(String(r.product_id));
+      if (rev != null) { a.known += 1; a.rev += rev; if (!r.is_ad) a.organic += rev; }
+      agg.set(r.keyword, a);
+    }
+    for (const [kw, a] of agg) {
+      if (a.n < 20 || a.known * 2 < a.n || a.rev <= 0) continue;
+      out.set(kw, { organicPct: Math.round((a.organic / a.rev) * 100), revenue: Math.round(a.rev), products: a.n, known: a.known, at: latest.get(kw)! });
+    }
+  } catch { /* 이 값이 없어도 추천은 나간다 */ }
+  return out;
+}
+
+/** 이미 끝난 행사 키워드 — 그 달이 끝나기 전이라도 날짜가 지나면 준비할 것이 없다 */
+const ENDED_EVENTS: Array<{ word: RegExp; month: number; day: number }> = [
+  { word: /수능/, month: 11, day: 15 },
+  { word: /빼빼로/, month: 11, day: 11 },
+  { word: /할로윈/, month: 10, day: 31 },
+  { word: /발렌타인/, month: 2, day: 14 },
+  { word: /화이트데이/, month: 3, day: 14 },
+  { word: /어린이날/, month: 5, day: 5 },
+  { word: /어버이날|카네이션/, month: 5, day: 8 },
+  { word: /크리스마스|성탄/, month: 12, day: 25 },
+];
+/** 그 키워드의 행사가 올해 이미 지났는가 (지난 뒤 석 달 동안은 추천하지 않는다) */
+function eventEnded(keyword: string, now = new Date()): boolean {
+  const kst = new Date(now.getTime() + 9 * 3600_000);
+  const m = kst.getUTCMonth() + 1, d = kst.getUTCDate();
+  return ENDED_EVENTS.some(e => {
+    if (!e.word.test(keyword)) return false;
+    const monthsAfter = (m - e.month + 12) % 12;
+    return monthsAfter === 0 ? d > e.day : monthsAfter <= 3;
+  });
+}
+
 async function handleBriefing(_req: VercelRequest, res: VercelResponse, decoded?: any) {
   const now = new Date();
   const lead = await briefingLeadMonths(decoded?.userId);
   const targetMonth = ((now.getMonth() + lead) % 12) + 1;
-  const cacheKey = `briefing:v1:${targetMonth}`;
+  // v2: 지난 행사·지난 성수기 키워드를 빼고, 검색 판매 비중을 함께 준다. 판매 데이터가 날마다 늘어 하루만 묵힌다
+  const cacheKey = `briefing:v2:${targetMonth}`;
   const cached = await cacheGet(cacheKey);
-  if (cached && cached.ageMs < 7 * 24 * 3600 * 1000) {
+  if (cached && cached.ageMs < 24 * 3600 * 1000) {
     return res.status(200).json({ ...cached.payload, cached: true });
   }
 
@@ -753,29 +823,55 @@ async function handleBriefing(_req: VercelRequest, res: VercelResponse, decoded?
       await cacheSet(`kwmon:${targetMonth}`, { seed: `${targetMonth}월 시즌`, category: null, month: targetMonth, seedStat: null, keywords: scoredAll });
     }
   }
+  // 지난 추천이 남아 있으면 그 목록이라도 쓴다 (네이버가 잠깐 안 될 때)
+  if ((!list || list.length === 0) && kwCache?.payload?.keywords?.length) list = kwCache.payload.keywords;
   if (!list || list.length === 0) return res.status(502).json({ error: "시즌 키워드를 불러오지 못했습니다." });
 
+  const share = await keywordSearchShare();
+  const norm = (k: string) => String(k).toLowerCase().replace(/\s+/g, "");
+  const shareOf = (kw: string) => { for (const [k, v] of share) if (norm(k) === norm(kw)) return v; return null; };
+
   const isRelevant = buildRelevanceCheck([...MONTH_SEEDS[targetMonth], ...(MONTH_VOCAB[targetMonth] || [])]);
-  const picks = list
-    .filter((k: any) => !isBrandKeyword(k.keyword) && isRelevant(k.keyword) && k.monthlyVolume >= 300)
+  const seasonal = list
+    .filter((k: any) => !isBrandKeyword(k.keyword) && isRelevant(k.keyword) && k.monthlyVolume >= 300 && !eventEnded(k.keyword, now))
     .sort((a: any, b: any) => b.opportunityScore - a.opportunityScore || b.monthlyVolume - a.monthlyVolume)
-    .slice(0, 10);
+    .slice(0, 20);
+  // 판매 데이터로 "검색으로 팔린다"가 확인된 키워드 — 시즌 목록에 없어도 넣는다 (검색 매출 70% 이상)
+  const byKw = new Map<string, any>(list.map((k: any) => [norm(k.keyword), k]));
+  const proven = [...share.entries()]
+    .filter(([kw, v]) => v.organicPct >= 70 && !isBrandKeyword(kw) && !eventEnded(kw, now))
+    .map(([kw]) => byKw.get(norm(kw)) ?? { keyword: kw, monthlyVolume: 0, opportunityScore: 0 });
+  const seen = new Set<string>();
+  const candidates = [...proven, ...seasonal].filter((k: any) => { const n = norm(k.keyword); if (seen.has(n)) return false; seen.add(n); return true; }).slice(0, 25);
 
   // 계절성 검증 — 데이터랩 실패해도 브리핑 자체는 제공
   const trendByKw: Record<string, any> = {};
   if (NAVER_DATALAB_CLIENT_ID && NAVER_DATALAB_CLIENT_SECRET) {
     try {
-      const { trends } = await getTrendData(picks.map((p: any) => p.keyword));
+      const { trends } = await getTrendData(candidates.map((p: any) => p.keyword));
       for (const t of trends) trendByKw[t.keyword] = t;
     } catch { /* 트렌드 실패 무시 */ }
   }
+  // 성수기가 뚜렷한데(피크가 네 달 이하) 그 피크가 준비하는 달과 그다음 달에 없으면 이미 지났거나 아직 멀다 — 뺀다.
+  // "수능선물세트(11월 피크)"가 12월 준비 목록에 남던 것이 이것이다.
+  const nextMonth = (targetMonth % 12) + 1;
+  const inSeason = (p: any) => {
+    const peaks: number[] = (trendByKw[p.keyword]?.peakMonths || []).map(Number);
+    return peaks.length === 0 || peaks.length > 4 || peaks.includes(targetMonth) || peaks.includes(nextMonth);
+  };
 
-  const items = picks.map((p: any) => {
+  const items = candidates.filter(inSeason).map((p: any) => {
     const t = trendByKw[p.keyword];
-    return { ...p, peakMonths: t?.peakMonths || [], seasonality: t?.seasonality || 0 };
-  });
+    const sh = shareOf(p.keyword);
+    return { ...p, peakMonths: t?.peakMonths || [], seasonality: t?.seasonality || 0, searchShare: sh ? { organicPct: sh.organicPct, revenue: sh.revenue, products: sh.products, known: sh.known } : null };
+  })
+    // 검색으로 팔리는 몫이 확인된 키워드가 먼저(몫이 큰 순), 나머지는 기회점수 순
+    .sort((a: any, b: any) => (b.searchShare ? 1 : 0) - (a.searchShare ? 1 : 0)
+      || (b.searchShare?.organicPct ?? 0) - (a.searchShare?.organicPct ?? 0)
+      || b.opportunityScore - a.opportunityScore || b.monthlyVolume - a.monthlyVolume)
+    .slice(0, 10);
   // 몇 달 앞을 보고 있는지 밝힌다. 리드타임에 따라 달라지므로 화면이 설명해야 한다.
-  const payload = { month: targetMonth, leadMonths: lead, generatedAt: new Date().toISOString(), items };
+  const payload = { month: targetMonth, leadMonths: lead, generatedAt: new Date().toISOString(), verified: items.filter((i: any) => i.searchShare).length, items };
   await cacheSet(cacheKey, payload);
   return res.status(200).json(payload);
 }
@@ -3137,7 +3233,7 @@ async function sendWeeklyDigest(): Promise<number> {
 
   // 이번 주 추천 키워드 (브리핑 캐시 재사용)
   const nextMonth = (new Date().getMonth() + 1) % 12 + 1;
-  const briefing = await cacheGet(`briefing:v1:${nextMonth}`);
+  const briefing = await cacheGet(`briefing:v2:${nextMonth}`);
   const picks: any[] = (briefing?.payload?.items || []).slice(0, 5);
   const pickHtml = picks.length
     ? `<p><b>이번 주 추천 소싱 키워드 (${nextMonth}월 판매 준비)</b></p><ul>` +

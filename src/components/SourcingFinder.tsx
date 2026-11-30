@@ -784,7 +784,7 @@ export function SourcingFinder() {
               이번 주 추천 소싱 키워드 TOP {briefing.items.length}
             </p>
             <p className="mb-3 text-[12px] text-ink-2">
-              <b className="text-ink">{briefing.month}월 판매</b>를 준비할 키워드 중 검색량·경쟁·계절성 기준 상위입니다.
+              <b className="text-ink">{briefing.month}월 판매</b>를 준비할 키워드입니다. <b className="text-positive">검색 판매 %</b>가 붙은 것은 그 키워드의 상위 상품 매출 중 광고 자리가 아닌 상품이 가져간 몫으로, 회원들이 가져온 윙 판매 데이터로 확인한 값입니다(추정). 높을수록 광고 없이도 팔리는 시장입니다. 표시가 없는 것은 아직 판매 데이터가 없어 검색량·경쟁·계절성으로 골랐습니다.
               {briefing.leadMonths > 1 && <> 대표님 리드타임({briefing.leadMonths}개월 앞)에 맞춰 잡았습니다.</>}
               {' '}누르면 바로 쿠팡 분석이 실행됩니다.
             </p>
@@ -793,7 +793,10 @@ export function SourcingFinder() {
                 <button key={it.keyword} onClick={() => fetchProducts(it.keyword, it.monthlyVolume)}
                   className="group flex items-center gap-2 rounded-control border border-line bg-paper px-3 py-2 text-left transition-colors hover:border-accent">
                   <span className="text-[13px] font-semibold text-ink group-hover:text-accent">{it.keyword}</span>
-                  <span className="text-[11px] tabular-nums text-ink-3">{Number(it.monthlyVolume).toLocaleString()}</span>
+                  {Number(it.monthlyVolume) > 0 && <span className="text-[11px] tabular-nums text-ink-3">{Number(it.monthlyVolume).toLocaleString()}</span>}
+                  {it.searchShare && (
+                    <span title={`상위 ${it.searchShare.products}개 중 판매량을 아는 ${it.searchShare.known}개 기준 · 28일 매출 약 ${Math.round(it.searchShare.revenue / 1e6).toLocaleString()}백만원`} className="rounded-full bg-positive-soft px-1.5 py-0.5 text-[10px] font-semibold text-positive">검색 판매 {it.searchShare.organicPct}%</span>
+                  )}
                   {Array.isArray(it.peakMonths) && it.peakMonths.length > 0 && it.peakMonths.length <= 4 && (
                     <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">{it.peakMonths.join('·')}월 피크</span>
                   )}
