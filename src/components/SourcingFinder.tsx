@@ -14,10 +14,11 @@ import {
   Search, ChevronRight, Loader2, ExternalLink, Sparkles,
   Download, X, ArrowUpDown, KeyRound, RefreshCw, Star, Calculator,
   TrendingUp, Home, Rocket, Store, LayoutDashboard, Zap, BarChart3, Copy, Check,
+  Bookmark,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getToken } from '../lib/auth';
-import { AliFindButton, AliSearchHost, openAliSearch } from './Sourcing/AliImageSearch';
+import { AliFindButton, AliSearchHost, openAliSaved, openAliSearch } from './Sourcing/AliImageSearch';
 import { sortByRelevance } from '../lib/keywordRelevance';
 import { ReviewSummaryView, SaveReviewButton, safeJson } from './ReviewAnalyzer';
 import { SaveToWorksButton } from './SaveToWorks';
@@ -1383,8 +1384,12 @@ export function SourcingFinder() {
                         <option value="priceAsc">가격 낮은순</option>
                       </select>
                     </div>
+                    <button type="button" onClick={() => openAliSaved()}
+                      className="ml-auto flex items-center gap-2 rounded-card border border-line px-4 py-2 text-xs font-semibold text-ink-2 transition-all hover:border-line-strong hover:text-ink">
+                      <Bookmark className="w-3.5 h-3.5" />저장한 1688 상품
+                    </button>
                     <button onClick={exportProductsCSV}
-                      className="ml-auto flex items-center gap-2 px-4 py-2 bg-positive hover:bg-positive text-paper rounded-card text-xs font-semibold transition-all">
+                      className="flex items-center gap-2 px-4 py-2 bg-positive hover:bg-positive text-paper rounded-card text-xs font-semibold transition-all">
                       <Download className="w-3.5 h-3.5" />CSV 저장
                     </button>
                     {morePages && (

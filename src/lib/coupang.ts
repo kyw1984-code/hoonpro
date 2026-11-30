@@ -711,6 +711,10 @@ export const coupangApi = {
   growthInboundDelete: (id: string) => request<{ ok: true }>('growth-inbound-delete', { method: 'POST', body: { id } }),
   /** 윙 즐겨찾기가 기록한 페이지 요청 경로(값 없음) — 서버 로그에만 남긴다 */
   /** 확장프로그램 진단 기록을 서버 로그에 남긴다 (1688 연결 진단) */
+  /** 저장한 1688 상품 — 목록 / 저장 / 메모 / 삭제. 늘 바뀐 뒤의 목록을 돌려준다 */
+  aliSaved: () => request<{ items: AliSavedItem[] }>('ali-saved'),
+  aliSavedWrite: (body: { op?: 'save' | 'remove' | 'memo'; offerId: string; memo?: string; title?: string; titleKo?: string; image?: string; priceCny?: number; company?: string; location?: string; sold?: string; sourceName?: string; sourceImage?: string; sourcePrice?: number }) =>
+    request<{ items: AliSavedItem[] }>('ali-saved', { method: 'POST', body }),
   /** 윙 실제 청구액 — 저장해 둔 것 읽기 / 확장프로그램이 읽어 온 것 저장 */
   wingActual: (from: string, to: string) => request<{ actual: WingActual | null }>(`wing-actual&from=${from}&to=${to}`),
   wingActualSave: (body: { from: string; to: string; vendorId?: string; raw: unknown }) => request<{ actual: WingActual }>('wing-actual', { method: 'POST', body }),
@@ -863,3 +867,6 @@ export function sinceText(iso: string | null | undefined): string {
 
 /** 윙 로켓그로스 정산 화면의 기간 합계 (실제 청구액). 항목 이름은 윙이 준 그대로다 */
 export interface WingActual { totals: Record<string, number>; fetchedAt: string }
+
+/** 소싱AI에서 저장해 둔 1688 상품. sourceName·sourceImage는 찾을 때 기준이 된 쿠팡 상품 */
+export interface AliSavedItem { id: string; offerId: string; title: string; titleKo: string; image: string; priceCny: number | null; company: string; location: string; sold: string; sourceName: string; sourceImage: string; sourcePrice: number | null; memo: string; createdAt: string }

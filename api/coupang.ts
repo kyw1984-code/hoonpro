@@ -2841,6 +2841,40 @@ function syncInProgress(acc: { sync_started_at?: string | null }): boolean {
   return Number.isFinite(t) && Date.now() - t < SYNC_LOCK_MS;
 }
 
+// ── 저장한 1688 상품 (소싱AI의 1688 찾기에서 담아 둔 링크) ──
+async function handleAliSaved(userId: string, req: VercelRequest, res: VercelResponse) {
+  if (!supabase) return res.status(500).json({ error: 'DB 미설정' });
+  const cols = 'id, offer_id, title, title_ko, image, price_cny, company, location, sold, source_name, source_image, source_price, memo, created_at';
+  const list = async () => {
+    const { data } = await supabase!.from('ali_saved_items').select(cols).eq('user_id', userId).order('created_at', { ascending: false }).limit(300);
+    return (data ?? []).map(r => ({ id: r.id, offerId: r.offer_id, title: r.title, titleKo: r.title_ko, image: r.image, priceCny: r.price_cny == null ? null : Number(r.price_cny), company: r.company, location: r.location, sold: r.sold, sourceName: r.source_name, sourceImage: r.source_image, sourcePrice: r.source_price, memo: r.memo, createdAt: r.created_at }));
+  };
+  if (req.method === 'GET') return res.status(200).json({ items: await list() });
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  const b = req.body ?? {};
+  const offerId = String(b.offerId ?? '').trim();
+  if (!/^\d{6,20}$/.test(offerId)) return res.status(400).json({ error: '1688 상품 번호가 올바르지 않습니다.' });
+  const str = (v: unknown, n: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  // 사진 주소는 https만 받는다 (화면에 그대로 그리므로)
+  const img = (v: unknown) => { const u = str(v, 600); return /^https:\/\//i.test(u) ? u : ''; };
+  if (b.op === 'remove') {
+    await supabase.from('ali_saved_items').delete().eq('user_id', userId).eq('offer_id', offerId);
+  } else if (b.op === 'memo') {
+    await supabase.from('ali_saved_items').update({ memo: str(b.memo, 300) }).eq('user_id', userId).eq('offer_id', offerId);
+  } else {
+    const { count } = await supabase.from('ali_saved_items').select('id', { count: 'exact', head: true }).eq('user_id', userId);
+    if ((count ?? 0) >= 300) return res.status(400).json({ error: '300개까지 저장할 수 있습니다. 안 쓰는 것을 지운 뒤 다시 저장해 주세요.' });
+    const price = Number(b.priceCny);
+    const { error } = await supabase.from('ali_saved_items').upsert({
+      user_id: userId, offer_id: offerId, title: str(b.title, 200), title_ko: str(b.titleKo, 120), image: img(b.image),
+      price_cny: Number.isFinite(price) && price > 0 && price < 1e7 ? price : null, company: str(b.company, 80), location: str(b.location, 40), sold: str(b.sold, 20),
+      source_name: str(b.sourceName, 120), source_image: img(b.sourceImage), source_price: Number.isFinite(Number(b.sourcePrice)) && Number(b.sourcePrice) > 0 ? Math.round(Number(b.sourcePrice)) : null,
+    }, { onConflict: 'user_id,offer_id', ignoreDuplicates: true });
+    if (error) return res.status(500).json({ error: '저장하지 못했습니다.' });
+  }
+  return res.status(200).json({ items: await list() });
+}
+
 // ── 윙 실제 청구액 (확장프로그램이 윙 로켓그로스 정산 화면에서 읽어 온 기간 합계) ──
 // 윙이 준 합계에서 쓰는 항목만 숫자로 골라 둔다. 로그인된 윙 계정이 연결한 쿠팡 계정과 다르면 받지 않는다.
 const WING_ACTUAL_KEYS = ['totalSalesAmount', 'totalRefundedSalesAmount', 'totalDeductionAmount', 'totalWarehousingFeeAmount', 'totalFulfillmentFeeAmount', 'totalStorageFeeAmount', 'totalBarcodeLabelingFeeAmount', 'totalContainerUnloadingFeeAmount', 'totalCreturnGradingFeeAmount', 'totalVreturnHandlingFeeAmount', 'totalVreturnShippingFeeAmount', 'totalCfsVatAmount', 'totalCfsAmountWithVat', 'totalTakeRateAmountWithVat', 'totalAdDeduction', 'totalInventoryCompensationAmount', 'profitAmount'] as const;
@@ -3589,6 +3623,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const secret = process.env.EXT_READ_SIGN_SEED || process.env.BILLING_ENC_KEY || process.env.JWT_SECRET!;
         return res.status(200).json({ signed: asks.map((q: any) => signRead(secret, site, { path: String(q.path), method: String(q.method || 'GET'), body: typeof q.body === 'string' ? q.body : '' })) });
       }
+      case 'ali-saved': return await handleAliSaved(userId, req, res);
       case 'wing-actual': return await handleWingActual(userId, req, res);
       case 'wing-report-inspect': return await handleWingReportInspect(userId, req, res);
       case 'ext-capture': {
