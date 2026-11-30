@@ -31,3 +31,10 @@ test('정산의 입출고비도 카테고리를 모르면 상품명으로 묶음
   assert.equal(fee!.group, '의류/캐주얼의류');
   assert.equal(xsFulfillment(null, 29900, day, '')!.source, 'typical');
 });
+
+test('경로에 품목이 있으면 낱말 겹침보다 먼저다 — 머플러가 패션신발이 되지 않는다', async () => {
+  const { matchGroup } = await import('../src/lib/rgFees');
+  assert.equal(matchGroup('패션의류잡화>유니섹스/남녀공용 패션>공용 잡화>머플러/스카프/숄>남녀공용넥워머'), '악세서리/기타 악세서리');
+  assert.equal(matchGroup('패션의류잡화>여성패션>여성신발>스니커즈'), '신발/패션신발');
+  assert.equal(matchGroup('패션의류잡화>여성패션>의류>니트/스웨터'), '의류/여성의류');
+});

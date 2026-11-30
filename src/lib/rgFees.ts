@@ -80,7 +80,12 @@ export function matchGroup(categoryPath: string | null | undefined): string | nu
   const path = parts.slice(1).join('>');
   const candidates = RG_GROUPS.filter(g => g.cats.includes(prefix));
   if (candidates.length === 0) return null;
-  const tokens = (s: string) => s.split(/[/&()\s,]+/).map(t => t.trim()).filter(t => t.length >= 2);
+  // 경로 뒤쪽에 품목을 가리키는 말(머플러·운동화·가방 …)이 있으면 그것이 가장 확실하다.
+  // 낱말 겹침만으로 고르면 "유니섹스/남녀공용 패션 > 머플러"가 '패션'이 겹친다는 이유로 "패션신발"이 됐다 (2026-11-30)
+  const hinted = guessFeeGroup(candidates, [parts.slice(1).join(' ')]);
+  if (hinted) return groupKey(hinted);
+  const GENERIC = /^(패션|의류|잡화|용품|기타|공용|남녀공용|유니섹스|여성|남성)$/;
+  const tokens = (s: string) => s.split(/[/&()\s,]+/).map(t => t.trim()).filter(t => t.length >= 2 && !GENERIC.test(t));
   const score = (g: RgGroup) => {
     let n = 0;
     for (const t of tokens(g.g2)) {

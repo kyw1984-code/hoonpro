@@ -18,7 +18,11 @@ export function matchXsGroup(categoryPath: string | null | undefined): XsGroup |
   const path = parts.slice(1).join('>');
   const candidates = RG_XS_GROUPS.filter(g => g.cats.includes(prefix));
   if (candidates.length === 0) return null;
-  const tokens = (s: string) => s.split(/[/&()\s,]+/).map(t => t.trim()).filter(t => t.length >= 2);
+  // 경로에 품목을 가리키는 말이 있으면 그것이 먼저다 (rgFees.ts의 matchGroup과 같은 규칙 — 머플러가 '패션'이 겹쳐 패션신발이 되던 것)
+  const hinted = guessFeeGroup(candidates, [parts.slice(1).join(' ')]);
+  if (hinted) return hinted;
+  const GENERIC = /^(패션|의류|잡화|용품|기타|공용|남녀공용|유니섹스|여성|남성)$/;
+  const tokens = (s: string) => s.split(/[/&()\s,]+/).map(t => t.trim()).filter(t => t.length >= 2 && !GENERIC.test(t));
   const score = (g: XsGroup) => {
     let n = 0;
     for (const t of tokens(g.g2)) {
