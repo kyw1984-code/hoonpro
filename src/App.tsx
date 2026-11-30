@@ -98,6 +98,10 @@ const TABS: TabDef[] = [
 
 const TAB_ORDER_KEY = 'hoonpro_tab_order';
 const HIDDEN_TABS_KEY = 'hoonpro_hidden_tabs';
+/** 아무에게도 보이지 않는 탭 (2026-11-30: 상품등록AI·태그AI) */
+const RETIRED_TABS: string[] = ['listing', 'tag'];
+/** 관리자에게만 보이는 탭 (2026-11-30: 썸네일 제작·상세페이지 제작). 서버는 app_config.hidden_tabs로 같이 막는다 */
+const ADMIN_ONLY_TABS: string[] = ['thumbnail', 'detail'];
 const IMAGE_ENABLED_KEY = 'hoonpro_image_enabled';
 
 /** 이미지 생성이 켜져 있었나 — 서버 답이 오기 전까지 쓸 마지막 값 */
@@ -248,6 +252,10 @@ export default function App() {
     // 관리자에게도 감춘다 — 켜고 끄는 곳이 [한도 설정] 한 군데라야
     // "켰는데 왜 안 되지"가 생기지 않는다.
     if ((id === 'thumbnail' || id === 'detail') && !imageEnabled) return true;
+    // 내린 기능 — 관리자에게도 보이지 않는다 (코드는 남겨 두었다. 다시 열려면 여기서 뺀다)
+    if (RETIRED_TABS.includes(id)) return true;
+    // 관리자 전용 — [탭 표시·순서]의 설정과 상관없이 수강생에게는 보이지 않는다
+    if (ADMIN_ONLY_TABS.includes(id)) return !user?.isAdmin;
     return !user?.isAdmin && hiddenTabs.includes(id);
   };
 
@@ -411,7 +419,7 @@ export default function App() {
               : <p className="mb-1 px-3 text-[11.5px] font-semibold tracking-wide text-ink-3">{g.label}</p>)}
             <div className="flex flex-col gap-0.5">
               {g.tabs.map(tab => item(tab.id, tab.label, tab.icon,
-                user.isAdmin && hiddenTabs.includes(tab.id)
+                user.isAdmin && (hiddenTabs.includes(tab.id) || ADMIN_ONLY_TABS.includes(tab.id))
                   ? <span className="ml-auto rounded-control border border-line px-1 py-0.5 text-[9.5px] font-semibold text-ink-3" title="수강생에게는 보이지 않습니다">숨김</span>
                   : undefined))}
             </div>
@@ -615,7 +623,7 @@ export default function App() {
             // 늦게 불러오는 화면은 Suspense 안에 둔다. 청크를 받는 동안
             // 화면이 덜컥 비지 않게 자리를 잡아 준다.
             <Suspense fallback={<TabLoading />}>
-              {shownTab === 'home' && <HomeDashboard onNavigate={(t) => setActiveTab(t as Tab)} hiddenTabs={user.isAdmin ? [] : hiddenTabs} />}
+              {shownTab === 'home' && <HomeDashboard onNavigate={(t) => setActiveTab(t as Tab)} hiddenTabs={user.isAdmin ? RETIRED_TABS : [...hiddenTabs, ...RETIRED_TABS, ...ADMIN_ONLY_TABS]} />}
               {shownTab === 'thumbnail' && <ThumbnailGenerator />}
               {shownTab === 'detail' && <DetailPlanner />}
               {shownTab === 'listing' && <Listing />}
