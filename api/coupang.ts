@@ -2898,7 +2898,7 @@ async function handleWingReportInspect(userId: string, req: VercelRequest, res: 
     // 머리글 줄 — 글자 칸이 가장 많은 앞쪽 줄
     let head = 0, best = -1;
     rows.slice(0, 15).forEach((row, i) => { const n = (row as unknown[]).filter(c => typeof c === 'string' && c.trim()).length; if (n > best) { best = n; head = i; } });
-    return { name: name.slice(0, 40), rows: rows.length, headRow: head, header: ((rows[head] as unknown[]) ?? []).slice(0, 60).map(cell), sample: ((rows[head + 1] as unknown[]) ?? []).slice(0, 60).map(c => (typeof c === 'string' ? `s${c.length}` : c === '' || c == null ? '' : typeof c)) };
+    return { name: name.slice(0, 40), rows: rows.length, headRow: head, header: ((rows[head] as unknown[]) ?? []).slice(0, 60).map(cell), sub: ((rows[head + 1] as unknown[]) ?? []).slice(0, 60).map(cell), top: rows.slice(0, head).map(r => (r as unknown[]).slice(0, 6).map(cell).filter(Boolean).join('|')).slice(0, 4), sample: ((rows[head + 2] as unknown[]) ?? []).slice(0, 60).map(c => (typeof c === 'string' ? `s${c.length}` : c === '' || c == null ? '' : typeof c)) };
   });
   console.info('wing report inspect —', JSON.stringify({ userId, bytes: buf.length, sheets }).slice(0, 7000));
   return res.status(200).json({ ok: true, sheets: sheets.map(s => ({ name: s.name, rows: s.rows, columns: s.header.length })) });

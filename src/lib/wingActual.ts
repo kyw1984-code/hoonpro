@@ -29,7 +29,18 @@ export async function fetchWingActual(from: string, to: string): Promise<WingAct
   // 로그인된 윙 계정이 누구인지 먼저 본다 — 서버가 연결한 쿠팡 계정과 맞춰 보고, 다르면 저장하지 않는다
   const who = parse<{ content?: { vendorId?: string } }>((await readSiteViaExtension('wing', [{ path: '/tenants/rfm/v3/wallet/auto-withdrawal/status/api' }]))[0], '계정 확인');
   const vendorId = who.content?.vendorId || '';
-  const raw = await post<Record<string, unknown>>('/profit-status/search', { recognitionDateFrom: kstStart(from), recognitionDateTo: kstEnd(to) }, '기간 합계');
+  // 윙은 끝 날짜가 앞날이면 오류(500)를 낸다 (이번 달처럼 아직 안 끝난 기간, 2026-11-30 확인) — 지금 시각까지만 묻고,
+  // 그래도 안 되면 어제까지로 한 번 더 묻는다 (오늘 치가 아직 집계되지 않은 때)
+  const now = Date.now();
+  const end = Math.min(Date.parse(kstEnd(to)), now);
+  const ask = (endMs: number) => post<Record<string, unknown>>('/profit-status/search', { recognitionDateFrom: kstStart(from), recognitionDateTo: new Date(endMs).toISOString() }, '기간 합계');
+  let raw: Record<string, unknown>;
+  try { raw = await ask(end); }
+  catch (e) {
+    const yesterdayEnd = Date.parse(kstStart(new Date(now + 9 * 3600_000).toISOString().slice(0, 10))) - 1;
+    if (end <= yesterdayEnd || yesterdayEnd <= Date.parse(kstStart(from))) throw e;
+    raw = await ask(yesterdayEnd);
+  }
   return (await coupangApi.wingActualSave({ from, to, vendorId, raw })).actual;
 }
 
