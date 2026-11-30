@@ -438,6 +438,13 @@ export function aliSearchHold(): string | null {
     return null;
   } catch { return null; }
 }
+/** 방금 센 한 번을 되돌린다 (1688에 묻지도 못하고 끝난 때) */
+function aliSearchUnused(): void {
+  try {
+    const g = JSON.parse(localStorage.getItem(ALI_GUARD_KEY) || '{}');
+    localStorage.setItem(ALI_GUARD_KEY, JSON.stringify({ ...g, lastAt: 0, count: Math.max(0, (g.count || 1) - 1) }));
+  } catch { /* 저장이 막힌 브라우저 */ }
+}
 function aliSearchUsed(): void {
   try {
     const g = JSON.parse(localStorage.getItem(ALI_GUARD_KEY) || '{}');
@@ -461,7 +468,13 @@ export function runAliImageSearchViaExtension(imageUrl: string, onProgress: (ste
       const diag = Array.isArray(d.diag) ? d.diag : [];
       if (d.kind === 'progress') onProgress(String(d.step || ''));
       else if (d.kind === 'done') end({ items: Array.isArray(d.items) ? d.items : [], mode: String(d.mode || ''), reason: String(d.reason || ''), message: '', blocked: false, diag });
-      else if (d.kind === 'error') end({ items: [], mode: '', reason: String(d.reason || 'error'), message: String(d.message || '1688에서 찾지 못했습니다.'), blocked: d.reason0 === 'blocked', diag });
+      else if (d.kind === 'error') {
+        const reason = String(d.reason || 'error');
+        // 확장프로그램 파일을 못 읽은 경우 — 압축을 푼 폴더가 지워지거나 옮겨졌다 (파일로 설치한 때만 생긴다). 1688에 묻지도 못했으니 횟수·간격에 넣지 않는다
+        const broken = /Could not load|로드할 수 없습니다/i.test(reason);
+        if (broken) aliSearchUnused();
+        end({ items: [], mode: '', reason, message: broken ? '확장프로그램 파일을 읽지 못했습니다. 압축을 푼 폴더가 지워졌거나 옮겨진 것 같습니다 — 크롬 웹스토어에서 다시 설치하거나, 폴더를 다시 풀어 chrome://extensions 에서 새로고침해 주세요.' : String(d.message || '1688에서 찾지 못했습니다.'), blocked: d.reason0 === 'blocked', diag });
+      }
     };
     const timer = setTimeout(() => end({ items: [], mode: '', reason: 'page-timeout', message: '1688이 응답하지 않습니다. 잠시 후 다시 눌러 주세요.', blocked: false, diag: [] }), 90_000);
     const cleanup = () => { window.removeEventListener('message', onMsg); clearTimeout(timer); };
