@@ -456,7 +456,7 @@ export function HomeDashboard({ onNavigate, hiddenTabs = [] }: Props) {
             이번 주 추천 소싱 키워드{briefing?.month ? <span className="ml-1 font-normal text-ink-2">— {briefing.month}월 판매 준비</span> : ''}
           </h3>
         </div>
-        <p className="relative mb-3 text-[12.5px] text-ink-2">검색량·경쟁·계절성 기준 상위 키워드입니다. 누르면 소싱AI에서 이어집니다.</p>
+        <p className="relative mb-3 text-[12.5px] text-ink-2">광고 없이 검색으로 잘 팔리는 키워드를 먼저 보여 줍니다. 누르면 소싱AI에서 이어집니다.</p>
         {!briefing ? (
           <div className="relative flex items-center gap-2 py-2 text-ink-3"><Loader2 className="h-4 w-4 animate-spin" /><span className="text-[12px]">불러오는 중...</span></div>
         ) : (
@@ -471,7 +471,9 @@ export function HomeDashboard({ onNavigate, hiddenTabs = [] }: Props) {
                 onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = ''; }}
               >
                 <span className="text-[13px] font-semibold text-ink group-hover:text-accent transition-colors">{it.keyword}</span>
-                <span className="text-[11px] tabular-nums text-ink-3">{Number(it.monthlyVolume).toLocaleString()}</span>
+                {it.searchShare
+                  ? <span className="rounded-full bg-positive-soft px-1.5 py-0.5 text-[10px] font-semibold text-positive">검색 판매 {it.searchShare.organicPct}%</span>
+                  : Number(it.monthlyVolume) > 0 && <span className="text-[11px] tabular-nums text-ink-3">{Number(it.monthlyVolume).toLocaleString()}</span>}
               </button>
             ))}
           </div>
