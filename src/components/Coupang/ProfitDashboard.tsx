@@ -103,10 +103,17 @@ function CouponList({ rows, from, to }: {
   const endedCount = sorted.filter(c => state(c) === 'ended').length;
   const visible = hideEnded ? sorted.filter(c => state(c) !== 'ended') : sorted;
 
+  // 참고 자료라 접어 둔다 — 쿠폰 금액이 기억과 다를 때만 펴 본다 (펴 둔 채로는 화면의 절반을 차지했다)
+  const liveCount = sorted.filter(c => state(c) === 'live').length;
   return (
-    <div className="rounded-panel border border-line bg-paper px-5 py-4">
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h3 className="text-sm font-semibold text-ink">발행한 쿠폰 {rows.length}건</h3>
+    <details className="group rounded-panel border border-line bg-paper px-5 py-3">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-sm font-semibold text-ink [&::-webkit-details-marker]:hidden">
+        <span>발행한 쿠폰 {rows.length}건 <span className="ml-1 text-[12px] font-normal text-ink-3">진행 중 {liveCount}건 · 쿠폰 금액이 기억과 다를 때 확인하세요</span></span>
+        <span className="text-[12px] font-medium text-accent group-open:hidden">펼치기</span>
+        <span className="hidden text-[12px] font-medium text-ink-3 group-open:inline">접기</span>
+      </summary>
+      <div className="mb-1 mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <span />
         {endedCount > 0 && (
           <label className="flex cursor-pointer select-none items-center gap-1.5 py-1 text-[11.5px] text-ink-3 hover:text-ink-2">
             <input
@@ -157,7 +164,7 @@ function CouponList({ rows, from, to }: {
           );
         })}
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -579,15 +586,18 @@ export function ProfitDashboard({ onEditCosts }: Props) {
                   muted
                 />
               </div>
-              <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-3">
+              <details className="mt-2.5">
+              <summary className="cursor-pointer text-[11.5px] font-semibold text-ink-3 hover:text-ink-2">두 채널의 계산 기준 보기</summary>
+              <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">
                 두 채널은 쿠팡이 주는 데이터의 기준이 다릅니다. 윙은 매출이 확정된 뒤(구매확정·배송완료 +3일)
                 정산예정액까지 함께 옵니다. 로켓그로스는 <b className="text-ink-2">주문만</b> 조회돼 결제일 기준이고
                 수수료가 오지 않아, 같은 상품의 윙 실적에서 나온 실제 수수료율을 그대로 적용했습니다.
-                입출고비는 그 상품의 쿠팡 요금표 값(극소형 기준, 배송비 포함)으로 자동 반영됩니다. [원가 입력]의 입출고비 칸에 직접 적으면 그 값이 먼저 쓰입니다.
+                입출고비는 윙에서 가져온 실제 청구액이 있으면 그 값, 없으면 그 상품의 쿠팡 요금표 값(극소형 기준, 배송비 포함)으로 자동 반영됩니다. [원가 입력]의 입출고비 칸에 직접 적으면 그 값이 먼저 쓰입니다.
                 로켓그로스 취소는 쿠팡 주문 API가 알려주지 않습니다. 그래서 쿠팡이 주는 옵션별 <b className="text-ink-2">최근 30일 판매수</b>(취소 뺀 값)와
                 우리 결제 수량의 비율로 <b className="text-ink-2">추정</b>해 빼고, 판매분석 파일을 올린 날짜는 그 파일의 취소 값으로 정확히 뺍니다.
                 취소를 빼기 전 금액은 쿠팡 판매분석의 "총 매출"과 같습니다.
               </p>
+              </details>
               {ch.growth.salesAmount > 0 && <GrowthCancelUpload onDone={load} />}
             </div>
           )}
