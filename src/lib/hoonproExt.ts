@@ -376,7 +376,7 @@ export const EXT_READ_MIN = '1.5.2';
  * 그 버전이 크롬 웹스토어에 게시됐는지. 심사 중에는 false — 그 버전이 없는 회원에게 "설치하세요"라고 해도
  * 스토어에는 아직 예전 버전뿐이라, 그 버전이 필요한 화면을 아예 보여 주지 않는다. 게시되면 true로 바꾼다.
  */
-export const EXT_READ_IN_STORE = false;
+export const EXT_READ_IN_STORE = true;
 
 /** 확장프로그램에 일을 맡기고 끝(done)·오류(error)를 기다린다 */
 function askExtension<T>(type: string, payload: Record<string, unknown>, ms: number, onProgress?: (d: any) => void): Promise<T> {
