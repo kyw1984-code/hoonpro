@@ -948,6 +948,38 @@ const recordImageRateLimit = (retryAfterSec: number): void => {
   nextImageSlotAt = Date.now() + hintedMs;
 };
 
+/**
+ * 참고 사진을 보내기 전에 줄인다 — 휴대폰 원본(수 MB)을 그대로 올리면 올리는 데만 몇 초가 걸리고
+ * 모델이 읽는 시간도 는다. 결과가 1024px이라 긴 변 1280px이면 제품의 무늬·로고를 읽기에 충분하다.
+ * 이미 작은 사진은 그대로 둔다. 줄이지 못하면 원본을 보낸다.
+ */
+const SHRINK_OVER_CHARS = 600_000;
+const SHRINK_MAX_SIDE = 1280;
+const shrinkReference = (dataUrl: string): Promise<string> => {
+  if (typeof document === 'undefined' || !dataUrl.startsWith('data:image/') || dataUrl.length < SHRINK_OVER_CHARS) return Promise.resolve(dataUrl);
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, SHRINK_MAX_SIDE / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(dataUrl);
+        // 투명한 배경(PNG)은 흰색으로 — JPEG에는 투명이 없어 검게 나온다
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const out = canvas.toDataURL('image/jpeg', 0.9);
+        resolve(out.length < dataUrl.length ? out : dataUrl);
+      } catch { resolve(dataUrl); }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+};
+
 export const generateImage = async (
   prompt: string,
   base64Images: string[] = [],
@@ -963,7 +995,8 @@ export const generateImage = async (
 ): Promise<GeneratedImageResult | undefined> => {
   try {
     // 이미지 1장 = 한도 1회. 원가가 가장 큰 기능이라 별도 버킷으로 센다.
-    await trackUsage('image');
+    // 한도 확인과 참고 사진 줄이기를 함께 돌린다 (차례로 하면 그만큼 늦게 출발한다)
+    const [, shrunk] = await Promise.all([trackUsage('image'), Promise.all(base64Images.map(shrinkReference))]);
 
     const token = getToken();
     if (!token) throw new Error('로그인이 필요합니다.');
@@ -971,7 +1004,7 @@ export const generateImage = async (
     const feature = aspectRatio === '1:1' ? 'thumbnail-image' : 'detail-image';
     const body = JSON.stringify({
       prompt: `Generate a high-quality product image. ${prompt}. Aspect ratio: ${aspectRatio}.`,
-      images: base64Images,
+      images: shrunk,
       aspectRatio,
       quality,
       feature,

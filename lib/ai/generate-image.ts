@@ -254,7 +254,9 @@ export async function handleGenerateImage(req: VercelRequest, res: VercelRespons
     if (!apiKey) return res.status(500).json({ error: 'OPENAIAPIKEY가 설정되지 않았습니다.' });
 
     let openaiRes: Response;
-
+    // 결과를 JPEG로 받는다 — PNG(2~3MB)보다 훨씬 작아 만들어 보내는 시간과 내려받는 시간이 준다.
+    // 이 옵션을 모르는 모델이면 400이 오므로, 그때는 옵션을 빼고 한 번 더 보낸다 (아래 callOpenAI).
+    const callOpenAI = async (jpeg: boolean): Promise<Response> => {
     if (referenceImages.length > 0) {
       // 레퍼런스 제품 이미지가 있으면 편집(edit) 엔드포인트 사용
       const form = new FormData();
@@ -263,6 +265,7 @@ export async function handleGenerateImage(req: VercelRequest, res: VercelRespons
       form.append('quality', requestedQuality);
       form.append('size', size);
       form.append('n', String(n));
+      if (jpeg) { form.append('output_format', 'jpeg'); form.append('output_compression', '92'); }
       if (
         inputFidelity &&
         ['high', 'low'].includes(inputFidelity) &&
@@ -276,14 +279,14 @@ export async function handleGenerateImage(req: VercelRequest, res: VercelRespons
         form.append('image[]', new Blob([buffer], { type: mime }), `reference-${idx}.${ext}`);
       });
 
-      openaiRes = await fetch('https://api.openai.com/v1/images/edits', {
+      return fetch('https://api.openai.com/v1/images/edits', {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}` },
         body: form,
       });
     } else {
       // 레퍼런스가 없으면 생성(generation) 엔드포인트 사용
-      openaiRes = await fetch('https://api.openai.com/v1/images/generations', {
+      return fetch('https://api.openai.com/v1/images/generations', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -295,11 +298,20 @@ export async function handleGenerateImage(req: VercelRequest, res: VercelRespons
           quality: requestedQuality,
           size,
           n,
+          ...(jpeg ? { output_format: 'jpeg', output_compression: 92 } : {}),
         }),
       });
     }
-
-    const data: any = await openaiRes.json();
+    };
+    let asJpeg = true;
+    openaiRes = await callOpenAI(true);
+    let data: any = await openaiRes.json();
+    if (openaiRes.status === 400 && /output_format|output_compression/i.test(JSON.stringify(data?.error ?? ''))) {
+      asJpeg = false;
+      openaiRes = await callOpenAI(false);
+      data = await openaiRes.json();
+    }
+    const outMime = asJpeg ? 'image/jpeg' : 'image/png';
     if (!openaiRes.ok) {
       const e = data?.error || {};
       const detail = [e.message, e.code ? `(code: ${e.code})` : '', e.type ? `[${e.type}]` : '']
@@ -326,7 +338,7 @@ export async function handleGenerateImage(req: VercelRequest, res: VercelRespons
     const b64 = data?.data?.[0]?.b64_json;
     if (!b64) return res.status(502).json({ error: '이미지 데이터가 응답에 없습니다.' });
     const resultImages = (data?.data || [])
-      .map((item: any) => item?.b64_json ? `data:image/png;base64,${item.b64_json}` : '')
+      .map((item: any) => item?.b64_json ? `data:${outMime};base64,${item.b64_json}` : '')
       .filter(Boolean);
 
     const inputTokens = Math.max(0, Number(data?.usage?.input_tokens) || 0);
@@ -348,7 +360,7 @@ export async function handleGenerateImage(req: VercelRequest, res: VercelRespons
     }
 
     return res.status(200).json({
-      image: `data:image/png;base64,${b64}`,
+      image: `data:${outMime};base64,${b64}`,
       images: resultImages,
       model: imageModel,
       provider: 'openai',

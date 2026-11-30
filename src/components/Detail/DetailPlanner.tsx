@@ -247,7 +247,9 @@ export function DetailPlanner() {
         try {
             const designTone = tone === 'auto' ? (plan?.designSystem?.tone || 'premium') : tone;
             const prompt = buildPrompt({ ...first, shotType: 'model' }, name.trim(), designTone, refs.length, bundleCount, false);
-            const result = await generateImage(prompt, refs, '9:16', 'high', {
+            // 대표컷은 확인받는 첫 장이라 빨리 나와야 한다 — 품질을 한 단계 낮춰(medium) 절반쯤의 시간에 만든다.
+            // 나머지 장은 그대로 high다.
+            const result = await generateImage(prompt, refs, '9:16', 'medium', {
                 inputFidelity: 'high',
                 variantCount: 1,
                 referenceRoles: refs.map((_, i) => `Image ${i + 1}: the exact product to preserve`),
