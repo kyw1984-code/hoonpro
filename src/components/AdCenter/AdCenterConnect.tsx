@@ -110,8 +110,13 @@ export function AdCenterConnect({ compact = false, bookmarkOnly = false }: { com
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold text-ink">광고센터 연결 — 광고비를 버튼 하나로</h3>
           <p className="mt-1 text-[12px] leading-relaxed text-ink-2">
-            아래 버튼을 브라우저 <b className="text-ink">즐겨찾기 바에 한 번 끌어다 놓으세요</b>. 이후 광고센터에 들어가서 그 즐겨찾기를
-            누르면 최근 {days}일 광고비와 보고서가 자동으로 들어옵니다. 로그인 정보는 어디에도 저장되지 않습니다.
+            {bookmarkOnly ? (
+              <>아래 버튼을 브라우저 <b className="text-ink">즐겨찾기 바에 한 번 끌어다 놓으세요</b>. 이후 광고센터에 들어가서 그 즐겨찾기를
+              누르면 최근 {days}일 광고비와 보고서가 자동으로 들어옵니다. 로그인 정보는 어디에도 저장되지 않습니다.</>
+            ) : (
+              <>같은 크롬에서 <b className="text-ink">광고센터에 로그인해 두고</b> 아래 버튼을 누르면 최근 {days}일 광고비와 보고서가 바로 들어옵니다.
+              파일을 내려받지 않고, 로그인 정보는 어디에도 저장되지 않습니다.</>
+            )}
           </p>
           <p className="mt-1 text-[11.5px] text-ink-3">광고비 들어온 기간: {last}</p>
         </div>
@@ -133,7 +138,7 @@ export function AdCenterConnect({ compact = false, bookmarkOnly = false }: { com
         ))}
       </div>
       <p className="mt-1.5 text-[11px] leading-relaxed text-ink-3">
-        길게 잡을수록 보고서가 만들어지는 데 오래 걸립니다. 쿠팡이 거절하면 짧은 쪽을 눌러 다시 끌어다 놓으세요.
+        길게 잡을수록 보고서가 만들어지는 데 오래 걸립니다. 쿠팡이 거절하면 짧은 기간으로 다시 해 주세요.
         이미 받아 둔 날짜는 덮어쓰기만 하므로 여러 번 눌러도 광고비가 두 번 잡히지 않습니다.
       </p>
 
@@ -157,8 +162,9 @@ export function AdCenterConnect({ compact = false, bookmarkOnly = false }: { com
           를 설치하면 광고센터에 가지 않고 이 화면에서 버튼 하나로 가져옵니다. 설치한 뒤 같은 크롬에서 광고센터에 로그인해 두세요.
         </p>
       )}
-      {ext && !bookmarkOnly && <p className="mt-3 text-[11.5px] font-semibold text-ink-3">또는 즐겨찾기로</p>}
-
+      {/* 즐겨찾기 방법은 확장프로그램을 못 쓰는 때의 예비다 — 접어 둔다 (광고분석AI의 [다른 방법]에서는 펴서 보여 준다) */}
+      <details className="mt-3" open={bookmarkOnly}>
+      {!bookmarkOnly && <summary className="cursor-pointer text-[11.5px] font-semibold text-ink-3 hover:text-ink-2">확장프로그램을 쓸 수 없을 때 — 즐겨찾기로 가져오기</summary>}
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         {/* href가 javascript: 라 클릭은 막고 드래그만 살린다. 여기서 실행되면 광고센터가 아니라고 안내만 뜬다 */}
         <a
@@ -196,6 +202,7 @@ export function AdCenterConnect({ compact = false, bookmarkOnly = false }: { com
           </li>
         </ol>
       )}
+      </details>
       <p className="mt-2 text-[11px] text-ink-3">PC 크롬·엣지에서 됩니다. 가져온 보고서는 광고분석AI 화면에도 그대로 들어갑니다 — 파일을 따로 올리지 않아도 됩니다. 휴대폰에서는 파일 올리기를 이용해주세요.</p>
 
       {/* 즐겨찾기를 끌어다 놓는 설정은 글로 읽으면 어렵다. 막히는 사람이 어디를
@@ -204,7 +211,7 @@ export function AdCenterConnect({ compact = false, bookmarkOnly = false }: { com
           정산AI에서만 띄운다. 안내 영상은 정산AI 가이드에만 붙어 있어서,
           광고분석AI에서 [사용 방법]을 누르면 영상이 없는 화면이 열린다.
           없는 것을 가리키는 안내는 안 하느니만 못하다. */}
-      {!compact && (
+      {!compact && !ext && (
         <p
           className="mt-3 flex items-start gap-2 rounded-card border px-3.5 py-2.5 text-[12.5px] font-medium leading-relaxed"
           style={{ borderColor: 'rgba(255,180,84,.35)', background: 'rgba(255,180,84,.08)', color: 'var(--color-caution)' }}
