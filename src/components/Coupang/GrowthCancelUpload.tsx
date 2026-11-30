@@ -96,14 +96,27 @@ export function GrowthCancelUpload({ onDone }: { onDone: () => void | Promise<vo
     }
   };
 
+  const fileButton = (
+    <button
+      type="button"
+      onClick={() => fileRef.current?.click()}
+      disabled={busy}
+      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-control border border-line px-3 py-1.5 text-[12px] font-medium text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40"
+    >
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+      파일 올리기
+    </button>
+  );
+  // 버튼은 하나만 앞에 둔다 — 확장프로그램이 있으면 그것, 없으면 파일 올리기. 나머지 방법은 접어 둔다.
   return (
     <div className="mt-3 rounded-card border border-line bg-paper-2/40 px-4 py-3">
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex-1 min-w-[240px]">
-          <p className="text-[12px] font-semibold text-ink">판매분석 파일로 취소 정확히 반영</p>
+          <p className="text-[12px] font-semibold text-ink">판매분석으로 취소 정확히 반영</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">
-            윙 › 비즈니스 인사이트 › 판매분석에서 날짜를 고르고 옵션별 파일을 내려받아 올리세요.
-            그 날짜의 그로스 취소가 추정치 대신 파일 값으로 바뀝니다.
+            {canExt
+              ? '버튼을 누르면 윙 판매분석이 열립니다. 날짜를 고르고 [다운로드]만 누르면 그 날짜의 그로스 취소가 추정치 대신 파일 값으로 바뀝니다.'
+              : '윙 › 비즈니스 인사이트 › 판매분석에서 날짜를 고르고 옵션별 파일을 내려받아 올리세요. 그 날짜의 그로스 취소가 추정치 대신 파일 값으로 바뀝니다.'}
           </p>
         </div>
         <label className="flex flex-col gap-1 text-[11px] text-ink-3">
@@ -115,38 +128,23 @@ export function GrowthCancelUpload({ onDone }: { onDone: () => void | Promise<vo
             className="rounded-control border border-line bg-paper px-2 py-1.5 text-[12px] outline-none focus:ring-2 focus:ring-accent"
           />
         </label>
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          disabled={busy}
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-control border border-line px-3 py-1.5 text-[12px] font-medium text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40"
-        >
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-          파일 올리기
-        </button>
+        {canExt ? (
+          <button type="button" onClick={() => void fetchViaExtension()} disabled={busy || !!extStep}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-control bg-accent px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60">
+            {extStep ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+            {extStep ? '진행 중' : '윙 판매분석에서 가져오기'}
+          </button>
+        ) : fileButton}
         <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={e => upload(e.target.files?.[0] ?? null)} />
       </div>
+      {extStep && <p className="mt-2 text-[11.5px] text-ink-2">{extStep}</p>}
       {msg && <p className="mt-2 text-[11.5px] text-ink-2">{msg}</p>}
 
-      {canExt && (
-        <div className="mt-3 border-t border-line/60 pt-3">
-          <p className="text-[12px] font-semibold text-ink">버튼으로 가져오기 — 쇼크트리AI 확장프로그램</p>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">
-            버튼을 누르면 윙 비즈니스 인사이트가 열립니다. 판매분석에서 날짜를 고르고 [다운로드]만 누르면 파일이 바로 넘어와 반영됩니다. 파일 주소에 날짜가 없으면 위 "파일의 날짜"로 반영합니다.
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void fetchViaExtension()} disabled={busy || !!extStep}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-control bg-accent px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60">
-              {extStep ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-              {extStep ? '진행 중' : '윙 판매분석에서 가져오기'}
-            </button>
-            {extStep && <span className="text-[11.5px] text-ink-2">{extStep}</span>}
-          </div>
-        </div>
-      )}
-
-      <div className="mt-3 border-t border-line/60 pt-3">
-        <p className="text-[12px] font-semibold text-ink">{canExt ? '또는 윙 즐겨찾기로' : '한 번 클릭으로 — 윙 즐겨찾기'}</p>
+      <details className="mt-3 border-t border-line/60 pt-2">
+      <summary className="cursor-pointer text-[11.5px] font-semibold text-ink-3 hover:text-ink-2">다른 방법 — {canExt ? '파일 올리기 · ' : ''}즐겨찾기</summary>
+      {canExt && <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-ink-3">{fileButton}<span>윙 판매분석에서 내려받은 옵션별 파일을 직접 올립니다.</span></div>}
+      <div className="mt-3">
+        <p className="text-[12px] font-semibold text-ink">윙 즐겨찾기로</p>
         <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">
           아래 버튼을 즐겨찾기 바에 한 번 끌어다 놓으세요. 이후 윙 판매분석에서 그 즐겨찾기를 누르고 평소처럼 날짜를 골라 [다운로드]를
           누르면, 파일이 훈프로로 바로 넘어와 취소가 반영됩니다. 로그인 정보는 어디에도 저장되지 않습니다.
@@ -184,6 +182,7 @@ export function GrowthCancelUpload({ onDone }: { onDone: () => void | Promise<vo
           PC 크롬·엣지에서 됩니다.
         </p>
       </div>
+      </details>
     </div>
   );
 }

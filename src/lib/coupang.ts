@@ -111,7 +111,7 @@ export interface ProfitRow {
   fulfillmentCost?: number;
   fulfillmentUnit?: number;
   /** entered=원가 입력에 적은 값 · table=그 상품 카테고리의 극소형 요금 · typical=카테고리를 몰라 흔한 값 */
-  fulfillmentSource?: 'entered' | 'table' | 'guess' | 'typical' | null;
+  fulfillmentSource?: 'entered' | 'actual' | 'table' | 'guess' | 'typical' | null;
   returnCount: number;
   returnCost: number;
   profit: number;
@@ -714,7 +714,7 @@ export const coupangApi = {
   /** 윙 실제 청구액 — 저장해 둔 것 읽기 / 확장프로그램이 읽어 온 것 저장 */
   wingActual: (from: string, to: string) => request<{ actual: WingActual | null }>(`wing-actual&from=${from}&to=${to}`),
   wingActualSave: (body: { from: string; to: string; vendorId?: string; raw: unknown }) => request<{ actual: WingActual }>('wing-actual', { method: 'POST', body }),
-  wingReportInspect: (url: string) => request<{ ok: true; sheets: Array<{ name: string; rows: number; columns: number }> }>('wing-report-inspect', { method: 'POST', body: { url } }),
+  wingReportInspect: (url: string) => request<{ ok: true; saved?: number; sheets: Array<{ name: string; rows: number; columns: number }> }>('wing-report-inspect', { method: 'POST', body: { url } }),
   /** 확장프로그램 범용 읽기 — 허용된 주소에 서버 서명을 받는다 */
   extReadSign: (body: { site: 'wing' | 'ads'; requests: Array<{ path: string; method?: string; body?: string }> }) => request<{ signed: Array<{ exp: number; sig: string }> }>('ext-read-sign', { method: 'POST', body }),
   extCapture: (body: { kind: string; found: boolean; ext: string; requests: unknown[] }) => request<{ ok: true; count: number }>('ext-capture', { method: 'POST', body }),

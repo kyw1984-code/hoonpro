@@ -48,14 +48,17 @@ export async function fetchWingActual(from: string, to: string): Promise<WingAct
  * 입출고/배송비 리포트를 윙에 요청하고, 다 만들어지면 서버가 그 파일의 생김새(시트·머리글)를 보게 한다.
  * 윙의 [정산관리 엑셀 다운로드 목록]에 요청 한 건이 생긴다. 실패해도 기간 합계에는 영향이 없다.
  */
-export async function inspectWingReport(onStep: (s: string) => void): Promise<{ sheets: Array<{ name: string; rows: number; columns: number }> }> {
+export async function inspectWingReport(onStep: (s: string) => void): Promise<{ saved?: number; sheets: Array<{ name: string; rows: number; columns: number }> }> {
   const now = Date.now();
   onStep('정산 목록을 읽는 중…');
   const status = await post<{ settlementStatusReports?: Array<{ settlementGroupKey?: string }> }>('/status/api', { startDate: new Date(now - 60 * 86400_000).toISOString(), endDate: new Date(now).toISOString(), searchDateType: 'PAYMENT' }, '정산 목록');
-  const key = (status.settlementStatusReports ?? []).map(r => r.settlementGroupKey).find(k => typeof k === 'string' && k);
-  if (!key) throw new Error('최근 60일에 정산 내역이 없어 리포트를 만들 수 없습니다.');
+  const keys = [...new Set((status.settlementStatusReports ?? []).map(r => r.settlementGroupKey).filter((k): k is string => typeof k === 'string' && !!k))].slice(0, 30);
+  if (keys.length === 0) throw new Error('최근 60일에 정산 내역이 없어 리포트를 만들 수 없습니다.');
   onStep('윙에 입출고/배송비 리포트를 요청하는 중…');
-  const asked = await post<{ requestId?: string }>('/request-download/api', { sellerReportType: 'WAREHOUSING_SHIPPING', requestTime: now, settlementGroupKeys: [key], locale: 'ko' }, '리포트 요청');
+  // 최근 정산 묶음을 한 번에 묻는다 (옵션을 많이 덮으려고). 윙이 여러 묶음을 받지 않으면 가장 앞의 하나만 묻는다
+  const request = (k: string[]) => post<{ requestId?: string }>('/request-download/api', { sellerReportType: 'WAREHOUSING_SHIPPING', requestTime: now, settlementGroupKeys: k, locale: 'ko' }, '리포트 요청');
+  let asked: { requestId?: string };
+  try { asked = await request(keys); } catch { asked = await request(keys.slice(0, 1)); }
   let requestTime = 0;
   for (let i = 0; i < 20 && !requestTime; i++) {
     await wait(i === 0 ? 2000 : 4000);

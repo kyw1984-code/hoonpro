@@ -20,12 +20,13 @@ const ROWS: Array<[string, string]> = [
   ['totalCfsVatAmount', '부가세'],
 ];
 
-export function WingActualCard({ from, to, estimated }: { from: string; to: string; /** 쇼크트리가 잡은 입출고비 (요금표·입력값) */ estimated: number }) {
+export function WingActualCard({ from, to, estimated, onActual, onUnitFees }: { from: string; to: string; /** 쇼크트리가 잡은 입출고비 (요금표·입력값·옵션별 실제값) */ estimated: number; /** 실제 청구액이 바뀔 때 (없으면 null) */ onActual?: (a: WingActual | null) => void; /** 옵션별 실제 청구액을 새로 받았을 때 — 표를 다시 불러오게 */ onUnitFees?: () => void }) {
   const [actual, setActual] = useState<WingActual | null>(null);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const ready = versionAtLeast(extensionVersion(), EXT_READ_MIN);
+  useEffect(() => { onActual?.(actual); }, [actual]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let alive = true;
@@ -40,7 +41,7 @@ export function WingActualCard({ from, to, estimated }: { from: string; to: stri
     try {
       setActual(await fetchWingActual(from, to));
       // 상품별 청구액을 넣기 위한 준비 — 리포트 파일의 생김새를 한 번 본다. 안 돼도 합계는 그대로다
-      try { await inspectWingReport(setStep); } catch { /* 합계만으로도 쓸 수 있다 */ }
+      try { const r = await inspectWingReport(setStep); if ((r.saved ?? 0) > 0) { setNote(`옵션 ${r.saved}개의 실제 입출고비·배송비를 받아 상품별 표에 반영했습니다.`); onUnitFees?.(); } } catch { /* 합계만으로도 쓸 수 있다 */ }
     } catch (e: any) {
       setNote(e?.message || '윙에서 읽지 못했습니다.');
     } finally {
@@ -65,7 +66,7 @@ export function WingActualCard({ from, to, estimated }: { from: string; to: stri
         )}
       </div>
       {step && <p className="mt-2 text-[12px] text-accent">{step}</p>}
-      {note && <p className="mt-2 text-[12px] text-caution">{note}</p>}
+      {note && <p className={`mt-2 text-[12px] ${note.startsWith('옵션') ? 'text-positive' : 'text-caution'}`}>{note}</p>}
       {actual && (
         <div className="mt-3 grid gap-x-8 gap-y-1 text-[12.5px] sm:grid-cols-2">
           {ROWS.filter(([k]) => (actual.totals[k] ?? 0) !== 0).map(([k, label]) => (
@@ -76,13 +77,13 @@ export function WingActualCard({ from, to, estimated }: { from: string; to: stri
           )}
           {total != null && (
             <p className="text-[12px] leading-relaxed text-ink-3 sm:col-span-2">
-              쇼크트리가 잡은 입출고비는 <b className="text-ink-2">{won(estimated)}</b>입니다. 차이 <b className={total - estimated > 0 ? 'text-critical' : 'text-positive'}>{total - estimated > 0 ? '+' : ''}{won(total - estimated)}</b> — 실제 청구액에는 보관비·입고비처럼 판매와 따로 붙는 비용도 들어 있고, 기준일(매출 인식일)이 달라 며칠 어긋날 수 있습니다. 아직 순이익에는 반영하지 않았습니다.
+              쇼크트리가 잡은 출고·배송비는 <b className="text-ink-2">{won(estimated)}</b>이고, 윙의 출고·배송비는 부가세를 더해 <b className="text-ink-2">{won(Math.round((actual.totals.totalFulfillmentFeeAmount ?? 0) * 1.1))}</b>입니다. 그 밖의 입고비·보관비·반출비 등 <b className="text-critical">{won(Math.max(0, Math.round(total - (actual.totals.totalFulfillmentFeeAmount ?? 0) * 1.1)))}</b>은 아래 정산 명세에 따로 한 줄로 넣어 순이익에서 뺐습니다. 윙은 매출 인식일 기준이라 며칠 어긋날 수 있습니다.
             </p>
           )}
           <p className="text-[11.5px] text-ink-3 sm:col-span-2">가져온 때: {new Date(actual.fetchedAt).toLocaleString('ko-KR')}</p>
         </div>
       )}
-      {!actual && !busy && !note && <p className="mt-2 text-[12px] text-ink-3">같은 크롬에서 쿠팡 윙에 로그인돼 있어야 합니다. 누르면 윙의 [정산관리 엑셀 다운로드 목록]에 입출고/배송비 리포트 요청이 한 건 생깁니다.</p>}
+      {!actual && !busy && !note && <p className="mt-2 text-[12px] text-ink-3">같은 크롬에서 쿠팡 윙에 로그인돼 있어야 합니다. 입고비·보관비 같은 실제 비용이 순이익에 반영되고, 상품별 입출고비가 실제 청구액으로 바뀝니다. 누르면 윙의 [정산관리 엑셀 다운로드 목록]에 입출고/배송비 리포트 요청이 한 건 생깁니다.</p>}
     </div>
   );
 }

@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Download, Loader2, Search } from 'lucide-react';
 import { WingActualCard } from './WingActualCard';
-import { coupangApi, won, type ProfitResponse, type ProfitRow, type SettlementResponse } from '../../lib/coupang';
+import { coupangApi, won, type ProfitResponse, type ProfitRow, type SettlementResponse, type WingActual } from '../../lib/coupang';
 
 /** 한국 날짜(YYYY-MM-DD) — 브라우저 시간대와 관계없이 */
 const kst = (d = new Date()) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
@@ -47,6 +47,9 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('summary');
+  // 윙에서 읽어 온 그 기간의 실제 청구액 (없으면 null), 옵션별 실제값을 새로 받으면 표를 다시 부른다
+  const [wing, setWing] = useState<WingActual | null>(null);
+  const [reload, setReload] = useState(0);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'salesAmount', dir: -1 });
 
@@ -59,7 +62,7 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
       .catch(e => { if (alive) { setError(e?.message || '불러오지 못했습니다.'); setData(null); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [range.from, range.to]);
+  }, [range.from, range.to, reload]);
   useEffect(() => { coupangApi.settlement().then(setPay).catch(() => setPay(null)); }, []);
 
   const pick = (p: Preset) => { setPreset(p); if (p !== 'custom') setRange(rangeOf(p)); };
@@ -71,11 +74,14 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
     const t = data.totals;
     const adTotal = Math.max(t.adCost ?? 0, data.adCost?.total ?? data.adCostHint ?? 0);
     const adExtra = Math.max(0, adTotal - (t.adCost ?? 0));
-    const net = t.profit - adExtra;
+    // 윙 실제 청구액에서 출고·배송비(이미 상품별로 뺀 것)를 뺀 나머지 — 입고비·보관비·반출비 등. 판매와 따로 붙는 비용이라 한 줄로 뺀다
+    const wingTotal = wing?.totals.totalCfsAmountWithVat;
+    const cfsExtra = wingTotal != null ? Math.max(0, Math.round(wingTotal - (wing?.totals.totalFulfillmentFeeAmount ?? 0) * 1.1)) : 0;
+    const net = t.profit - adExtra - cfsExtra;
     const orderAmount = data.coupon?.orderAmount && data.coupon.orderAmount > 0 ? data.coupon.orderAmount : t.salesAmount + (t.couponDiscount ?? 0);
     const otherDeduct = Math.round(t.salesAmount - t.commission - t.settlementAmount);
-    return { adTotal, adExtra, net, orderAmount, otherDeduct, rate: t.salesAmount > 0 ? (net / t.salesAmount) * 100 : 0 };
-  }, [data]);
+    return { adTotal, adExtra, cfsExtra, net, orderAmount, otherDeduct, rate: t.salesAmount > 0 ? (net / t.salesAmount) * 100 : 0 };
+  }, [data, wing]);
 
   const items = useMemo(() => {
     if (!data) return [] as ProfitRow[];
@@ -98,7 +104,7 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
   const exportItems = () => {
     if (!data) return;
     downloadCsv(`정산명세_상품별_${data.from}_${data.to}.csv`, ['상품명', '옵션', '옵션ID', '채널', '판매수량', '매출', '쿠폰', '수수료', '정산 예정액', '원가', '입출고비', '입출고비 기준', '반품수', '반품비용', '광고비', '순이익', '마진율(%)', '원가 입력'],
-      items.map(r => [r.productName, r.optionName, r.vendorItemId, CH[r.channel], r.quantity, Math.round(r.salesAmount), Math.round(r.couponDiscount), Math.round(r.commission), Math.round(r.settlementAmount), Math.round(r.unitCostTotal - (r.fulfillmentCost ?? 0)), Math.round(r.fulfillmentCost ?? 0), r.fulfillmentSource === 'entered' ? '입력값' : r.fulfillmentSource === 'table' ? '요금표 극소형' : r.fulfillmentSource === 'guess' ? '요금표 극소형(상품명으로 카테고리 추정)' : r.fulfillmentSource === 'typical' ? '요금표 극소형(카테고리 모름)' : '', r.returnCount, Math.round(r.returnCost), Math.round(r.adCost), Math.round(r.profit), r.marginRate.toFixed(1), r.costEntered ? 'O' : 'X']));
+      items.map(r => [r.productName, r.optionName, r.vendorItemId, CH[r.channel], r.quantity, Math.round(r.salesAmount), Math.round(r.couponDiscount), Math.round(r.commission), Math.round(r.settlementAmount), Math.round(r.unitCostTotal - (r.fulfillmentCost ?? 0)), Math.round(r.fulfillmentCost ?? 0), r.fulfillmentSource === 'entered' ? '입력값' : r.fulfillmentSource === 'actual' ? '윙 실제 청구액' : r.fulfillmentSource === 'table' ? '요금표 극소형' : r.fulfillmentSource === 'guess' ? '요금표 극소형(상품명으로 카테고리 추정)' : r.fulfillmentSource === 'typical' ? '요금표 극소형(카테고리 모름)' : '', r.returnCount, Math.round(r.returnCost), Math.round(r.adCost), Math.round(r.profit), r.marginRate.toFixed(1), r.costEntered ? 'O' : 'X']));
   };
 
   const Th = ({ k, label }: { k: SortKey; label: string }) => (
@@ -159,7 +165,7 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
             ))}
           </div>
 
-          {ful > 0 && <WingActualCard from={data.from} to={data.to} estimated={ful} />}
+          {ful > 0 && <WingActualCard from={data.from} to={data.to} estimated={ful} onActual={setWing} onUnitFees={() => setReload(n => n + 1)} />}
 
           {fulAuto > 0 && (
             <div className="rounded-panel border border-line bg-paper px-5 py-3 text-[12.5px] leading-relaxed text-ink-2">
@@ -199,6 +205,7 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
                     <Line sign="=" label="정산 예정액" value={data.totals.settlementAmount} strong note="쿠팡에서 받는 돈" />
                     <Line sign="−" label="상품 원가" value={data.totals.unitCostTotal - ful} note={data.missingCost > 0 ? `${data.missingCost}개 옵션 미입력` : '매입가 · 포장 · 배송'} />
                     <Line sign="−" label="로켓그로스 입출고비" value={ful} note={ful === 0 ? '그로스 판매 없음' : fulAuto > 0 ? `배송비 포함 · 이 중 ${won(fulAuto)}은 요금표(극소형)로 잡음` : '원가 입력에 적은 값'} />
+                    {calc.cfsExtra > 0 && <Line sign="−" label="입고비 · 보관비 등" value={calc.cfsExtra} note="윙 실제 청구액 (부가세 포함)" />}
                     <Line sign="−" label="반품 비용" value={data.totals.returnCost} note={`반품 ${data.totals.returnCount}건`} />
                     <Line sign="−" label="광고비" value={calc.adTotal} note={calc.adTotal === 0 ? '들어온 광고비 없음' : calc.adExtra > 0 ? `상품에 붙은 ${won(data.totals.adCost)} + 캠페인 단위 ${won(calc.adExtra)}` : '상품별로 붙음'} />
                     <tr className="border-t-2 border-line-strong bg-paper-2">
@@ -306,7 +313,7 @@ export function SettlementStatement({ onEditCosts, onGoSchedule }: { onEditCosts
                         <td className="px-3 py-2 text-right tabular-nums text-ink-3">{won(r.commission)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-2">{won(r.settlementAmount)}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{r.costEntered ? <span className="text-ink-3">{won(r.unitCostTotal - (r.fulfillmentCost ?? 0))}</span> : <button type="button" onClick={onEditCosts} className="font-semibold text-caution hover:underline">미입력</button>}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-ink-3">{(r.fulfillmentCost ?? 0) > 0 ? <>{won(r.fulfillmentCost ?? 0)}<span className="block text-[11px]">개당 {won(r.fulfillmentUnit ?? 0)}{r.fulfillmentSource === 'table' ? ' · 극소형' : r.fulfillmentSource === 'guess' || r.fulfillmentSource === 'typical' ? ' · 극소형(추정)' : ''}</span></> : '-'}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-ink-3">{(r.fulfillmentCost ?? 0) > 0 ? <>{won(r.fulfillmentCost ?? 0)}<span className="block text-[11px]">개당 {won(r.fulfillmentUnit ?? 0)}{r.fulfillmentSource === 'actual' ? ' · 윙 실제' : r.fulfillmentSource === 'table' ? ' · 극소형' : r.fulfillmentSource === 'guess' || r.fulfillmentSource === 'typical' ? ' · 극소형(추정)' : ''}</span></> : '-'}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-3">{r.returnCount > 0 ? <>{won(r.returnCost)}<span className="block text-[11px]">{r.returnCount}건</span></> : '-'}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-ink-3">{r.adCost > 0 ? won(r.adCost) : '-'}</td>
                         <td className={`px-3 py-2 text-right font-semibold tabular-nums ${r.profit >= 0 ? 'text-positive' : 'text-critical'}`}>{won(r.profit)}</td>

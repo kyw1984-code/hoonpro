@@ -2901,7 +2901,47 @@ async function handleWingReportInspect(userId: string, req: VercelRequest, res: 
     return { name: name.slice(0, 40), rows: rows.length, headRow: head, header: ((rows[head] as unknown[]) ?? []).slice(0, 60).map(cell), sub: ((rows[head + 1] as unknown[]) ?? []).slice(0, 60).map(cell), top: rows.slice(0, head).map(r => (r as unknown[]).slice(0, 6).map(cell).filter(Boolean).join('|')).slice(0, 4), sample: ((rows[head + 2] as unknown[]) ?? []).slice(0, 60).map(c => (typeof c === 'string' ? `s${c.length}` : c === '' || c == null ? '' : typeof c)) };
   });
   console.info('wing report inspect —', JSON.stringify({ userId, bytes: buf.length, sheets }).slice(0, 7000));
-  return res.status(200).json({ ok: true, sheets: sheets.map(s => ({ name: s.name, rows: s.rows, columns: s.header.length })) });
+
+  // 옵션별 실제 청구액 — 두 시트에서 옵션ID마다 더한다 (부가세 별도). 칸 이름은 2026-11-30 실제 파일로 확인했다:
+  //  입출고비 시트: 옵션ID · 판매수량 · 할인적용가(A-B)      배송비 시트: 옵션ID · 판매수량 · 최종비용
+  const acc = await loadAccount(userId);
+  const fileName = u.pathname.split('/').pop() ?? '';
+  // 파일 이름은 업체코드로 시작한다 — 연결한 쿠팡 계정의 것이 아니면 쓰지 않는다
+  if (!acc || !supabase || !fileName.startsWith(`${acc.vendor_id}-`)) return res.status(200).json({ ok: true, saved: 0, sheets: sheets.map(x => ({ name: x.name, rows: x.rows, columns: x.header.length })) });
+  const agg = new Map<string, { qty: number; inout: number; ship: number; size: string }>();
+  const readSheet = (name: string, feeLabel: RegExp, field: 'inout' | 'ship', countQty: boolean) => {
+    const ws = wb.Sheets[name];
+    if (!ws) return 0;
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', blankrows: false });
+    const h = rows.findIndex(r => (r as unknown[]).some(c => String(c).trim() === '옵션ID'));
+    if (h < 0) return 0;
+    const head = (rows[h] as unknown[]).map(c => String(c).trim()), sub = ((rows[h + 1] as unknown[]) ?? []).map(c => String(c).trim());
+    const iOpt = head.indexOf('옵션ID'), iQty = head.indexOf('판매수량'), iSize = head.findIndex(c => /상품 사이즈/.test(c));
+    const iFee = sub.findIndex(c => feeLabel.test(c));
+    if (iOpt < 0 || iFee < 0) return 0;
+    let n = 0;
+    for (const row of rows.slice(h + 2) as unknown[][]) {
+      const id = String(row[iOpt] ?? '').trim();
+      const fee = Number(row[iFee]);
+      if (!/^\d{5,}$/.test(id) || !Number.isFinite(fee)) continue;
+      const a = agg.get(id) ?? { qty: 0, inout: 0, ship: 0, size: '' };
+      a[field] += fee;
+      if (countQty && iQty >= 0) a.qty += Number(row[iQty]) || 0;
+      if (iSize >= 0 && !a.size) a.size = String(row[iSize] ?? '').trim().slice(0, 20);
+      agg.set(id, a); n++;
+    }
+    return n;
+  };
+  const inoutRows = readSheet('입출고비', /^할인적용가/, 'inout', true);
+  const shipRows = readSheet('배송비', /^최종비용$/, 'ship', inoutRows === 0);
+  const now = new Date().toISOString();
+  const rowsOut = [...agg.entries()].filter(([, a]) => a.qty > 0 && a.inout + a.ship > 0).map(([id, a]) => ({ user_id: userId, vendor_item_id: id, qty: Math.round(a.qty), inout_fee: a.inout, ship_fee: a.ship, size: a.size || null, updated_at: now }));
+  if (rowsOut.length > 0) {
+    const { error } = await supabase.from('coupang_wing_unit_fees').upsert(rowsOut, { onConflict: 'user_id,vendor_item_id' });
+    if (error) return res.status(500).json({ error: '옵션별 청구액을 저장하지 못했습니다.' });
+  }
+  console.info('wing unit fees —', JSON.stringify({ userId, inoutRows, shipRows, options: rowsOut.length }));
+  return res.status(200).json({ ok: true, saved: rowsOut.length, sheets: sheets.map(x => ({ name: x.name, rows: x.rows, columns: x.header.length })) });
 }
 
 async function loadAccount(userId: string): Promise<AccountRow | null> {
@@ -3906,7 +3946,7 @@ interface ProfitRow {
   fulfillmentCost?: number;
   fulfillmentUnit?: number;
   /** entered=원가 입력에 적은 값 · table=그 상품 카테고리의 극소형 요금 · typical=카테고리를 몰라 흔한 값 */
-  fulfillmentSource?: 'entered' | 'table' | 'guess' | 'typical' | null;
+  fulfillmentSource?: 'entered' | 'actual' | 'table' | 'guess' | 'typical' | null;
   /** 반품 건수 — 배송비는 상자 하나에 한 번 나가므로 이 값으로 곱한다 */
   returnCount: number;
   /** 반품된 개수 — 얼마어치가 돌아왔는지는 이 값으로 센다 */
@@ -4013,6 +4053,12 @@ export async function computeProfit(
   // 사이즈를 알 수 없어 극소형으로 잡는다. 카테고리는 소싱AI [데이터 가져오기]로 받아 둔 것을 쓰고, 없으면 같은 판매가의 가장 흔한 값.
   const growthProductIds = [...new Set(salesRes.rows.filter((r: any) => r.channel === 'growth')
     .map((r: any) => String(items.get(String(r.vendor_item_id))?.product_id ?? '')).filter(Boolean))];
+  // 윙 리포트로 받아 둔 옵션별 실제 입출고비·배송비 (개당, 부가세 포함)
+  const wingUnitFee = new Map<string, number>();
+  if (supabase) {
+    const { data } = await supabase.from('coupang_wing_unit_fees').select('vendor_item_id, qty, inout_fee, ship_fee').eq('user_id', userId);
+    for (const r of data ?? []) { const q = Number(r.qty) || 0; if (q > 0) wingUnitFee.set(String(r.vendor_item_id), Math.round(((Number(r.inout_fee) || 0) + (Number(r.ship_fee) || 0)) / q * 1.1)); }
+  }
   const categoryByProduct = new Map<string, string>();
   for (let i = 0; i < growthProductIds.length; i += 200) {
     try {
@@ -4175,7 +4221,15 @@ export async function computeProfit(
     row.fulfillmentCost = enteredFul * row.quantity;
     row.fulfillmentUnit = enteredFul;
     row.fulfillmentSource = enteredFul > 0 ? 'entered' : null;
-    if (!row.resale && enteredFul <= 0 && rq.growth > 0) {
+    const wingFee = wingUnitFee.get(row.vendorItemId);
+    if (!row.resale && enteredFul <= 0 && rq.growth > 0 && wingFee) {
+      // 윙 리포트에서 읽은 그 옵션의 실제 청구액 (입출고비 + 배송비, 부가세 포함) — 요금표 추정보다 먼저 쓴다
+      autoFulUnit.set(row.vendorItemId, wingFee);
+      row.fulfillmentCost = wingFee * rq.growth;
+      row.fulfillmentUnit = wingFee;
+      row.fulfillmentSource = 'actual';
+      row.unitCostTotal += row.fulfillmentCost;
+    } else if (!row.resale && enteredFul <= 0 && rq.growth > 0) {
       const price = row.quantity > 0 && row.salesAmount > 0 ? row.salesAmount / row.quantity : Number(row.salePrice) || 0;
       const auto = xsFulfillment(categoryByProduct.get(String(items.get(row.vendorItemId)?.product_id ?? '')), price, new Date(`${to}T03:00:00Z`), String(row.productName ?? ''));
       if (auto) {
@@ -4265,7 +4319,7 @@ export async function computeProfit(
       t.settlementAmount += r.settlementAmount;
       t.unitCostTotal += r.unitCostTotal;
       t.fulfillmentCost += r.fulfillmentCost ?? 0;
-      if (r.fulfillmentSource && r.fulfillmentSource !== 'entered') { t.fulfillmentAuto += r.fulfillmentCost ?? 0; t.fulfillmentAutoOptions += 1; }
+      if (r.fulfillmentSource && r.fulfillmentSource !== 'entered' && r.fulfillmentSource !== 'actual') { t.fulfillmentAuto += r.fulfillmentCost ?? 0; t.fulfillmentAutoOptions += 1; }
       t.returnCount += r.returnCount;
       t.returnQuantity += r.returnQuantity;
       t.returnCost += r.returnCost;
