@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { coupangApi, won, type WingActual } from '../../lib/coupang';
-import { EXT_READ_MIN, extensionVersion, versionAtLeast } from '../../lib/hoonproExt';
+import { EXT_READ_IN_STORE, EXT_READ_MIN, extensionVersion, versionAtLeast } from '../../lib/hoonproExt';
 import { fetchWingActual, inspectWingReport } from '../../lib/wingActual';
 import { ExtInstallButton } from '../ExtInstallGuide';
 
@@ -49,6 +49,8 @@ export function WingActualCard({ from, to, estimated, onActual, onUnitFees }: { 
     }
   };
 
+  // 필요한 확장프로그램 버전이 아직 스토어에 없으면, 그 버전이 없는 회원에게는 보여 주지 않는다 (이미 받아 둔 값이 있으면 보여 준다)
+  if (!ready && !actual && !EXT_READ_IN_STORE) return null;
   const total = actual?.totals.totalCfsAmountWithVat;
   return (
     <div className="rounded-panel border border-line bg-paper px-5 py-4">
