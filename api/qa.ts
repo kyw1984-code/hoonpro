@@ -4,6 +4,7 @@ import { DEFAULT_FEATURE_LIMITS, decideQuota, isDisabled, parseLimits, LIMIT_UNL
 import { createClient } from '@supabase/supabase-js';
 import jwt from 'jsonwebtoken';
 import { buildSellerContext } from '../lib/coupang-context.js';
+import { detectQaCategory, isFashionHeavy } from '../src/lib/qaCategory.js';
 import { calcCostUsd } from '../src/lib/pricing.js';
 import { checkAccess, isTestAccount } from '../src/lib/accessGate.js';
 import { emailFrom } from '../src/lib/emailFrom.js';
@@ -30,6 +31,8 @@ const supabase = createClient(
 const EMBEDDING_MODEL = 'text-embedding-3-small';
 const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL || 'gpt-4.1-mini';
 const MATCH_COUNT = 6;
+// 상품군에 맞는 자료를 고를 여유분 — 더 찾아 놓고 의류 위주 자료를 뒤로 민 뒤 MATCH_COUNT만 쓴다
+const MATCH_POOL = 12;
 const MIN_SIMILARITY = 0.25;
 const MAX_QUESTION_LENGTH = 500;
 const MAX_INGEST_CHARS = 300_000;
@@ -247,7 +250,11 @@ const SYSTEM_PROMPT = `당신은 쿠팡 셀러 강의를 운영하는 강사 '�
 5. 답변은 한국어로, 핵심 위주로 간결하게 (필요하면 번호/불릿 사용).
 6. 자료 제목, 강의 회차, 출처는 답변에 표시하지 않습니다.
 7. 자료에 영어 약칭으로 적힌 일반 단어는 자연스러운 한글 표기로 바꿔 말합니다. (예: '반팔 T' → '반팔 티', 'T셔츠' → '티셔츠') 단, 실제로 영어로 입력해야 하는 설정값(색상 옵션 Black/White 등)과 고유명사·서비스명은 그대로 둡니다.
-8. [수강생의 실제 판매 데이터]가 주어지면, 그 숫자는 이 수강생 본인의 확정된 실적입니다. 조언의 근거는 여전히 [강의 자료]에서만 가져오되, 그 조언을 이 수강생의 숫자에 맞춰 구체적으로 말하세요. (예: "이익률이 4.2%시니 이 상태로 광고를 늘리면 팔수록 손해입니다") 데이터에 없는 수치를 지어내지 말고, 데이터가 없으면 있는 척하지 마세요.`;
+8. 강의 자료의 예시는 의류가 많습니다. 자료의 원리(순서·기준·수치)는 그대로 쓰되, 질문자의 상품군에 맞는 말로 옮겨 설명합니다. 이렇게 원리를 다른 상품군에 옮기는 것은 허용되지만, 자료에 없는 새 사실·수치·규정을 지어내지는 않습니다.
+9. [질문자의 상품군]이 주어지면 그 상품군 기준으로만 답합니다. 착용샷·사이즈표·모델컷·핏처럼 의류에만 해당하는 내용은 [바꿔 말할 것]에 따라 그 상품군의 것으로 바꾸고, 바꿀 수 없으면 빼세요. 의류 예시를 그대로 늘어놓지 않습니다.
+10. 상품군을 알 수 없으면 의류를 전제로 하지 말고 모든 상품군에 통하는 원칙으로 답한 뒤, 상품군에 따라 달라지는 부분만 "의류라면 ~ / 생활·주방용품이라면 ~ / 식품·뷰티라면 ~"처럼 짧게 나눠 알려줍니다. 마지막에 "어떤 상품인지 알려주시면 더 구체적으로 답드릴게요" 한 줄을 붙입니다.
+11. 답은 ① 결론 한두 줄 ② 실행 순서(번호) ③ 그 상품군에서 특히 주의할 점 순서로 세분화합니다. 질문이 짧은 사실 확인이면 ①만 답해도 됩니다.
+12. [수강생의 실제 판매 데이터]가 주어지면, 그 숫자는 이 수강생 본인의 확정된 실적입니다. 조언의 근거는 여전히 [강의 자료]에서만 가져오되, 그 조언을 이 수강생의 숫자에 맞춰 구체적으로 말하세요. (예: "이익률이 4.2%시니 이 상태로 광고를 늘리면 팔수록 손해입니다") 데이터에 없는 수치를 지어내지 말고, 데이터가 없으면 있는 척하지 마세요.`;
 
 // ─────────────────────────────────────────────────────────────
 
@@ -417,14 +424,19 @@ async function handleAsk(req: VercelRequest, res: VercelResponse, decoded: any) 
   // 1) 하이브리드 검색: 벡터 유사도 + 키워드 정확 일치를 병행해 합친다
   //    (벡터만 쓰면 "상품명"처럼 핵심 단어가 든 청크를 놓치는 경우가 있음)
   const [queryEmbedding] = await embedTexts([question]);
-  const [vectorResult, keywordChunks] = await Promise.all([
+  // 쿠팡을 연동한 수강생이면 본인 실적을 함께 넘긴다. 같은 질문이라도
+  // 이익률 3%인 사람과 22%인 사람에게 답이 달라야 하기 때문이다.
+  const [vectorResult, keywordChunks, sellerContext] = await Promise.all([
     supabase.rpc('match_knowledge_chunks', {
       query_embedding: queryEmbedding,
-      match_count: MATCH_COUNT,
+      match_count: MATCH_POOL,
       min_similarity: MIN_SIMILARITY,
     }),
     keywordSearch(extractKeywords(question), 4),
+    buildSellerContext(decoded.userId),
   ]);
+  // 상품군 — 질문에서 먼저 찾고, 없으면 이 수강생이 파는 상품(판매 데이터의 상품명)에서 찾는다
+  const category = detectQaCategory(question) ?? detectQaCategory(sellerContext);
   if (vectorResult.error) {
     console.error('match_knowledge_chunks error:', vectorResult.error);
     return res.status(500).json({ error: '지식 검색 중 오류가 발생했습니다. (마이그레이션 실행 여부를 확인하세요)' });
@@ -432,9 +444,13 @@ async function handleAsk(req: VercelRequest, res: VercelResponse, decoded: any) 
 
   // 키워드 일치 청크를 앞에 두고, 벡터 결과를 뒤에 합친 뒤 중복 제거
   const seenChunks = new Set<string>();
-  const chunks: any[] = [...keywordChunks, ...(vectorResult.data || [])]
-    .filter((c: any) => (seenChunks.has(c.chunk_id) ? false : (seenChunks.add(c.chunk_id), true)))
-    .slice(0, MATCH_COUNT + 2);
+  const merged: any[] = [...keywordChunks, ...(vectorResult.data || [])]
+    .filter((c: any) => (seenChunks.has(c.chunk_id) ? false : (seenChunks.add(c.chunk_id), true)));
+  // 의류가 아닌 질문이면 의류 위주 자료를 뒤로 민다 (빼지는 않는다 — 원리는 같이 쓸 수 있다)
+  const nonFashion = category ? category.key !== 'fashion' : false;
+  const chunks: any[] = (nonFashion
+    ? [...merged.filter(c => !isFashionHeavy(String(c.content || ''), category)), ...merged.filter(c => isFashionHeavy(String(c.content || ''), category))]
+    : merged).slice(0, MATCH_COUNT + 2);
   if (chunks.length === 0) {
     const { data: log } = await supabase
       .from('qa_logs')
@@ -458,9 +474,9 @@ async function handleAsk(req: VercelRequest, res: VercelResponse, decoded: any) 
   const apiKey = getOpenAiKey();
   if (!apiKey) return res.status(500).json({ error: 'OPENAIAPIKEY가 설정되지 않았습니다.' });
 
-  // 쿠팡을 연동한 수강생이면 본인 실적을 함께 넘긴다. 같은 질문이라도
-  // 이익률 3%인 사람과 22%인 사람에게 답이 달라야 하기 때문이다.
-  const sellerContext = await buildSellerContext(decoded.userId);
+  const categoryBlock = category
+    ? `\n\n[질문자의 상품군]\n${category.label}${category.translate ? `\n[바꿔 말할 것] ${category.translate}` : ''}`
+    : '\n\n[질문자의 상품군]\n알 수 없음 — 답변 규칙 10을 따르세요.';
   const sellerBlock = sellerContext ? `\n\n[수강생의 실제 판매 데이터]\n${sellerContext}` : '';
 
   const openaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -470,7 +486,7 @@ async function handleAsk(req: VercelRequest, res: VercelResponse, decoded: any) 
       model: TEXT_MODEL,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: `[강의 자료]\n${context}${sellerBlock}\n\n[수강생 질문]\n${question}` },
+        { role: 'user', content: `[강의 자료]\n${context}${categoryBlock}${sellerBlock}\n\n[수강생 질문]\n${question}` },
       ],
       temperature: 0.5,
     }),
