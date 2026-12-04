@@ -7,6 +7,7 @@
  *  3) 리뷰 증가속도 — 수집 이력이 쌓이면 상품별 리뷰 +N/일(≒판매속도) 표시
  *  4) 심층 확장 · 관심 키워드 · 1688 이미지 소싱 · 마진 계산기 · CSV
  */
+import { cleanCoupangUrl } from '../lib/coupangLink';
 import React, { useState, useEffect, useRef } from 'react';
 import { SourcingProfit } from './Sourcing/SourcingProfit';
 import { MarketChanges } from './Sourcing/MarketChanges';
@@ -1455,7 +1456,7 @@ export function SourcingFinder() {
                       {displayProducts.map(product => (
                         <div key={product.productId}
                           className="group bg-paper rounded-card border border-line overflow-hidden flex flex-col">
-                          <a href={product.productUrl} target="_blank" rel="noopener noreferrer"
+                          <a href={cleanCoupangUrl(product.productUrl, product.productId)} target="_blank" rel="noopener noreferrer"
                             className="group/ali relative aspect-square overflow-hidden bg-paper-2 cursor-pointer block">
                             <AliFindButton image={product.productImage} name={product.productName} price={product.productPrice} id={product.productId} />
                             {product.productImage

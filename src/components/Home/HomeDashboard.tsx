@@ -3,6 +3,7 @@
  * 기존 API 호출 로직·데이터 구조 100% 유지.
  * 시각만 다크 그라디언트 + 시안/보라 액센트로 통일.
  */
+import { cleanCoupangUrl } from '../../lib/coupangLink';
 import { useEffect, useState } from 'react';
 import {
   TrendingUp, ListOrdered, Zap, ChevronRight, ShoppingBag,
@@ -315,7 +316,7 @@ export function HomeDashboard({ onNavigate, hiddenTabs = [] }: Props) {
           ) : (
             <div className="flex flex-col gap-2">
               {movers.map((m: any) => (
-                <a key={`${m.keyword}:${m.productId}`} href={m.productUrl} target="_blank" rel="noopener noreferrer"
+                <a key={`${m.keyword}:${m.productId}`} href={cleanCoupangUrl(m.productUrl, m.productId)} target="_blank" rel="noopener noreferrer"
                   className="flex items-center gap-2.5 rounded-card border border-line bg-paper-2 px-3 py-2 hover:border-line-strong transition-colors">
                   {m.productImage && <img src={m.productImage} alt="" className="h-8 w-8 shrink-0 rounded-control object-cover" />}
                   <span className="min-w-0 flex-1 truncate text-[12px] text-ink-2">{m.productName}</span>
