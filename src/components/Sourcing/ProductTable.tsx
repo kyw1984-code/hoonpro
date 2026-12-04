@@ -5,6 +5,7 @@
  * 견주기에는 표가 낫다. 한 줄에 한 상품, 숫자는 오른쪽 정렬로 세로로 훑게 한다.
  * 열 머리를 누르면 그 숫자로 정렬된다.
  */
+import { cleanCoupangUrl } from '../../lib/coupangLink';
 import { AliFindButton } from './AliImageSearch';
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Star } from 'lucide-react';
@@ -112,14 +113,14 @@ export function ProductTable<T extends Row>({
             return (
               <tr key={p.productId} className="border-t border-line align-middle hover:bg-paper-2/60">
                 <td className="px-3 py-2.5">
-                  <a href={p.productUrl} target="_blank" rel="noopener noreferrer" className="group/ali relative block w-12">
+                  <a href={cleanCoupangUrl(p.productUrl, p.productId)} target="_blank" rel="noopener noreferrer" className="group/ali relative block w-12">
                     <img src={p.productImage} alt="" loading="lazy" className="h-12 w-12 rounded-control border border-line bg-white object-cover" />
                     <AliFindButton image={p.productImage} name={p.productName} price={p.productPrice} id={p.productId} />
                     <span title="쿠팡 검색 화면에서의 실제 순위 (광고 포함)" className="absolute -left-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded bg-accent px-1 text-[10.5px] font-bold text-white">{p.rank}</span>
                   </a>
                 </td>
                 <td className="max-w-[320px] px-3 py-2.5">
-                  <a href={p.productUrl} target="_blank" rel="noopener noreferrer" title={p.productName} className="line-clamp-2 font-medium leading-snug text-ink hover:text-accent">
+                  <a href={cleanCoupangUrl(p.productUrl, p.productId)} target="_blank" rel="noopener noreferrer" title={p.productName} className="line-clamp-2 font-medium leading-snug text-ink hover:text-accent">
                     {p.productName}
                   </a>
                   <p className="mt-0.5 text-[10.5px] text-ink-3">{p.isAd ? `광고 ${p.rank}위${p.organicRank ? ` · 검색 ${p.organicRank}위` : ''}` : `노출 ${p.rank}위`} · 기회지수 {p.calculated.opportunityScore}</p>

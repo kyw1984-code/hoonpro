@@ -5,6 +5,7 @@
  * 것까지 없앨 이유는 없어 보는 것과 내려받는 것은 그대로 둔다.
  * 리뷰 분석은 여기에 새로 쌓인다 — 예전에는 화면을 닫으면 사라졌다.
  */
+import { cleanCoupangUrl } from '../../lib/coupangLink';
 import { useEffect, useState } from 'react';
 import { FolderOpen, FileText, Image as ImageIcon, Loader2, RefreshCw, X, Copy, Download, MessageSquareText, TrendingUp, ExternalLink, BarChart3, ArrowRight } from 'lucide-react';
 import { getToken } from '../../lib/auth';
@@ -97,7 +98,7 @@ function SourcingSavedView({ payload }: { payload: any }) {
                     <span className="mr-1.5 text-[11px] tabular-nums text-ink-3">{p.rank ?? i + 1}위</span>
                     <span className="line-clamp-2 text-ink">{p.productName ?? '—'}</span>
                     {p.productUrl && (
-                      <a href={p.productUrl} target="_blank" rel="noopener noreferrer"
+                      <a href={cleanCoupangUrl(p.productUrl, p.productId)} target="_blank" rel="noopener noreferrer"
                         className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-semibold text-accent hover:underline">
                         쿠팡에서 보기 <ExternalLink className="h-2.5 w-2.5" />
                       </a>

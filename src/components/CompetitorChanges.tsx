@@ -6,6 +6,7 @@
  * 본다. 관측은 순위 추적 크론이 매일 하고 있어 외부 호출이 없다.
  * 기능이 숨김이면 서버가 403을 주고, 그때는 아무것도 그리지 않는다.
  */
+import { cleanCoupangUrl } from '../lib/coupangLink';
 import { useEffect, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Loader2, MessageSquare, TrendingUp } from 'lucide-react';
 import { getToken } from '../lib/auth';
@@ -74,7 +75,7 @@ export function CompetitorChanges() {
               const meta = KIND[it.kind];
               const Icon = meta.icon;
               return (
-                <a key={`${it.kind}:${it.keyword}:${it.productId}`} href={it.productUrl} target="_blank" rel="noopener noreferrer"
+                <a key={`${it.kind}:${it.keyword}:${it.productId}`} href={cleanCoupangUrl(it.productUrl, it.productId)} target="_blank" rel="noopener noreferrer"
                   className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-paper-2 px-3 py-2 transition-colors hover:border-line-strong">
                   <span className={`inline-flex shrink-0 items-center gap-1 rounded-control border px-1.5 py-0.5 text-[11px] font-semibold ${meta.tone}`}><Icon className="h-3 w-3" />{meta.label}</span>
                   <span className="shrink-0 text-[12px] text-accent">"{it.keyword}"</span>
