@@ -17,6 +17,7 @@ import { CheckCircle2, Loader2, Megaphone, Upload, XCircle } from 'lucide-react'
 import { AD_CENTER_ORIGIN, ymdToIso } from '../../lib/adCollector';
 import { saveAdReportBuffer } from '../../lib/adReportSave';
 import { coupangApi, won } from '../../lib/coupang';
+import { COUPANG_AUTO_PAUSED } from '../../lib/coupangPolicy';
 
 type Phase =
   | { kind: 'waiting' }
@@ -39,6 +40,8 @@ export function AdReportReceiver() {
   const saveBuffer = useCallback(saveAdReportBuffer, []);
 
   useEffect(() => {
+    // 쿠팡 정책으로 즐겨찾기가 광고센터를 대신 읽는 방식을 멈췄다 — 받아 저장하지 않는다
+    if (COUPANG_AUTO_PAUSED) return;
     const opener = window.opener as Window | null;
 
     // 북마클릿에 "받을 준비 됐다"고 알린다. 북마클릿이 아직 듣기 전일 수 있어
@@ -130,6 +133,21 @@ export function AdReportReceiver() {
     // 홈으로 보내면 "순이익 보러 가기"를 눌렀는데 홈이 떠서 다시 찾아 들어가야 한다.
     window.location.href = '/?tab=coupang';
   };
+
+  if (COUPANG_AUTO_PAUSED) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-ground p-6 font-sans">
+        <div className="w-full max-w-[460px] rounded-panel border border-line bg-paper p-7 shadow-overlay">
+          <h1 className="text-[17px] font-semibold text-ink">즐겨찾기로 가져오는 방식은 멈췄습니다</h1>
+          <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
+            쿠팡이 12월 4일부터 프로그램이 쿠팡 화면을 대신 읽는 것을 금지했습니다. 회원님의 쿠팡 계정을 보호하기 위해 이 방식은 더 쓰지 않습니다.
+            즐겨찾기 바의 [훈프로 광고비 가져오기]는 지워 주세요. 광고센터에서 보고서를 직접 내려받아 정산AI나 광고분석AI에 올리면 똑같이 반영됩니다.
+          </p>
+          <button onClick={() => { window.location.href = '/?tab=coupang'; }} className="mt-4 rounded-control bg-accent px-4 py-2 text-[13px] font-semibold text-white hover:bg-accent-hover">정산AI로 가서 파일 올리기</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-ground p-6 font-sans">

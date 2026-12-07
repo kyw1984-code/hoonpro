@@ -30,6 +30,8 @@ import { coupangExtEnabled, coupangExtHold, coupangExtUsed, coupangPagesOk, exte
 import { CategoryMix } from './Sourcing/CategoryMix';
 import { SALES_TYPE, exposureMix, salesTypeOf } from '../lib/salesType';
 import { ProductTable } from './Sourcing/ProductTable';
+import { ReviewPasteSlot, SearchPastePanel } from './Sourcing/CoupangPaste';
+import { COUPANG_AUTO_PAUSED } from '../lib/coupangPolicy';
 
 /** 중달이(1688 소싱처) 가입 시 넣는 훈프로 추천인 코드 */
 const JUNGDARI_REFERRAL_CODE = 'hoonpro05';
@@ -217,6 +219,11 @@ export function SourcingFinder() {
   const [market, setMarket] = useState<Market | null>(null);
   const [myProducts, setMyProducts] = useState<MyProductHit[]>([]);
   const [servedFrom, setServedFrom] = useState<string>('fresh');
+  // 쿠팡 정책으로 새로 수집하지 못할 때: 직접 붙여넣기 칸을 보여 준다 (Sourcing/CoupangPaste.tsx)
+  const [prodPaused, setProdPaused] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [capturedAt, setCapturedAt] = useState<string | null>(null);
+  const activeVolRef = useRef(0);
   const [prodDebug, setProdDebug] = useState<string | null>(null);
   // 1688 소싱처(중달이) 추천인 안내 — 버튼을 누른 뒤 잠깐 뜬다
   // 1688 소싱처(중달이) 팝업 — 추천인 코드 복사와 이동 버튼만 둔다
@@ -458,6 +465,9 @@ export function SourcingFinder() {
     void ensureTrend(kw); // 시장 분석 헤더의 계절성 배지용 (7일 캐시라 부담 없음)
     setProdLoading(true);
     setProdError(null);
+    setProdPaused(false);
+    setManualOpen(false);
+    activeVolRef.current = volume;
     setTimeout(() => productsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
     try {
       const params = new URLSearchParams({ type: 'products', keyword: kw });
@@ -492,23 +502,14 @@ export function SourcingFinder() {
         data = await readJson(res);
       }
       if (!res.ok || (data.error && !data.products?.length)) {
-        setProdError(data.error || '상품 조회 실패');
+        // 정책으로 멈춘 경우는 오류가 아니다 — 직접 가져오는 방법을 보여 준다
+        if (data?.paused) setProdPaused(true);
+        else setProdError(data.error || '상품 조회 실패');
         setProducts([]);
         setMarket(null);
         return;
       }
-      const savedPrices = JSON.parse(localStorage.getItem('1688prices') || '{}');
-      setProducts((data.products || []).map((p: Product) => ({
-        ...p,
-        estimated1688Price: savedPrices[p.productId] || undefined,
-      })));
-      setMarket(data.market || null);
-      setMyProducts(Array.isArray(data.myProducts) ? data.myProducts : []);
-      setServedFrom(data.servedFrom || 'fresh');
-      setProdDebug(data.parseDebug || null);
-      if (typeof data.remaining === 'number') {
-        window.dispatchEvent(new CustomEvent('usage-updated', { detail: { remaining: data.remaining } }));
-      }
+      applyProductData(data);
       // 1쪽(36개)만 받았으면 2쪽을 뒤에서 이어 읽는다 — 화면은 먼저 보여 주고, 오면 72개쯤으로 넓힌다
       if (SECOND_PAGE && data.pages !== 2 && data.servedFrom !== 'stale' && (data.products?.length ?? 0) >= 20 && coupangPagesOk() && !coupangExtHold(true)) {
         void loadSecondPage(kw, `/api/sourcing?${params.toString()}`);
@@ -520,6 +521,39 @@ export function SourcingFinder() {
     } finally {
       setProdLoading(false);
     }
+  };
+  /** 서버가 준 분석 결과를 화면에 올린다 */
+  const applyProductData = (data: any) => {
+    const savedPrices = JSON.parse(localStorage.getItem('1688prices') || '{}');
+    setProducts((data.products || []).map((p: Product) => ({
+      ...p,
+      estimated1688Price: savedPrices[p.productId] || undefined,
+    })));
+    setMarket(data.market || null);
+    setMyProducts(Array.isArray(data.myProducts) ? data.myProducts : []);
+    setServedFrom(data.servedFrom || 'fresh');
+    setCapturedAt(typeof data.capturedAt === 'string' ? data.capturedAt : null);
+    setProdDebug(data.parseDebug || null);
+    if (typeof data.remaining === 'number') {
+      window.dispatchEvent(new CustomEvent('usage-updated', { detail: { remaining: data.remaining } }));
+    }
+  };
+  /** 회원이 쿠팡에서 복사해 붙여 넣은 검색 화면을 보내 분석한다. 실패하면 까닭을 돌려준다 */
+  const submitPastedSearch = async (html: string): Promise<string | null> => {
+    const kw = activeKwRef.current;
+    if (!kw) return '키워드를 먼저 골라 주세요.';
+    const params = new URLSearchParams({ type: 'products', keyword: kw });
+    if (activeVolRef.current > 0) params.set('volume', String(activeVolRef.current));
+    const res = await fetch(`/api/sourcing?${params.toString()}`, {
+      method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ manual: true, html }),
+    });
+    const data = await readJson(res);
+    if (res.status === 413) return '내용이 너무 큽니다. 검색 결과 한 쪽만 복사해 주세요.';
+    if (!res.ok || !data?.products?.length) return data?.error || '분석하지 못했습니다.';
+    if (activeKwRef.current !== kw) return null;
+    setProdPaused(false); setManualOpen(false); setProdError(null);
+    applyProductData(data);
+    return null;
   };
   /** 2쪽을 확장프로그램으로 읽어 서버에 맡기고, 합친 결과로 화면을 바꾼다. 그사이 다른 키워드를 열었으면 버린다 */
   const loadSecondPage = async (kw: string, url: string) => {
@@ -1222,6 +1256,10 @@ export function SourcingFinder() {
               {prodError && (
                 <div className="bg-critical-soft border border-critical/30 rounded-card p-4 text-critical text-sm font-semibold whitespace-pre-wrap">{prodError}</div>
               )}
+              {!prodLoading && activeKeyword && (prodPaused || manualOpen) && (
+                <SearchPastePanel keyword={activeKeyword} onHtml={submitPastedSearch}
+                  title={prodPaused ? undefined : `"${activeKeyword}" 최신 검색 결과로 다시 분석하기`} />
+              )}
               {prodDebug && !prodLoading && (
                 <div className="bg-paper-2 border border-line rounded-card p-4">
                   <p className="text-[10px] font-semibold text-ink-2 mb-1">파싱 진단 — 결과가 이상하면 이 내용을 공유해주세요</p>
@@ -1400,8 +1438,14 @@ export function SourcingFinder() {
                     )}
                     {servedFrom !== 'fresh' && (
                       <span className="text-[10px] font-semibold text-ink-3 flex items-center gap-1">
-                        <RefreshCw className="w-3 h-3" />{servedFrom === 'stale' ? '수집 실패로 이전 데이터 표시 중' : '캐시 데이터 (24시간)'}
+                        <RefreshCw className="w-3 h-3" />{COUPANG_AUTO_PAUSED
+                          ? `받아 둔 결과${capturedAt ? ` · ${new Date(capturedAt).toLocaleDateString('ko-KR')}` : ''}`
+                          : servedFrom === 'stale' ? '수집 실패로 이전 데이터 표시 중' : '캐시 데이터 (24시간)'}
                       </span>
+                    )}
+                    {COUPANG_AUTO_PAUSED && !manualOpen && (
+                      <button type="button" onClick={() => { setManualOpen(true); setTimeout(() => productsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }}
+                        className="text-[11px] font-semibold text-accent hover:underline">최신 화면으로 다시 분석</button>
                     )}
                   </div>
 
@@ -1670,7 +1714,8 @@ export function SourcingFinder() {
                     </div>
                   ) : (
                     <>
-                      <ReviewSummaryView data={reviewData} />
+                      {!reviewData?.paused && <ReviewSummaryView data={reviewData} />}
+                      <ReviewPasteSlot data={reviewData} product={reviewTarget.productUrl || reviewTarget.productId} name={reviewTarget.productName} onResult={setReviewData} />
                       <div className="mt-4 border-t border-line pt-4">
                         <SaveReviewButton data={reviewData} />
                       </div>

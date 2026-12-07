@@ -1,4 +1,5 @@
 import { COUPANG_AUTO_PAUSED, COUPANG_PAUSED_MESSAGE } from "../src/lib/coupangPolicy.js";
+import { parsePastedAnchors, pastedSearchKeyword, sameKeyword, shrinkPastedHtml, splitPastedReviews } from "../src/lib/coupangManual.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { parseSet, medianUnitPrice } from "../src/lib/setProduct.js";
 import { buildSellerProfile, sellerFit, blendScore, type SellerProfile } from "../src/lib/sellerFit.js";
@@ -2370,7 +2371,53 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
   let parseDebug = "";
 
   let remaining: number | null = null;
-  if (cached && cached.ageMs < 24 * 3600 * 1000) {
+  // 회원이 쿠팡에서 직접 검색해 본 화면을 복사해 붙여 넣은 것 (src/lib/coupangManual.ts). 쇼크트리는 쿠팡에 요청을 보내지 않는다.
+  // 붙여 넣은 결과는 그 회원 것으로만 둔다 — 다른 검색어의 화면을 잘못 붙여도 남의 화면에 섞이지 않게
+  const manualKey = `cpm:v1:${String(decoded?.userId ?? "")}:${keyword.replace(/\s+/g, "")}`;
+  const manualRaw = req.method === "POST" && req.body?.manual === true && typeof req.body?.html === "string" ? (req.body.html as string) : null;
+  let capturedAt: string | null = null;
+  if (manualRaw !== null) {
+    if (manualRaw.length < 2000 || manualRaw.length > 4_200_000) return res.status(400).json({ error: "붙여 넣은 내용이 너무 짧거나 깁니다. 쿠팡 검색 결과 화면에서 Ctrl+A로 전체를 고른 뒤 Ctrl+C로 복사해 주세요." });
+    const html = shrinkPastedHtml(manualRaw);
+    const detected = pastedSearchKeyword(html);
+    if (detected && !sameKeyword(detected, keyword)) {
+      return res.status(400).json({ error: `붙여 넣은 화면은 "${detected.slice(0, 40)}" 검색 결과입니다. "${keyword}" 검색 결과 화면을 복사해 주세요.`, detectedKeyword: detected.slice(0, 60) });
+    }
+    const p = parseCoupangSearch(html);
+    let list = p.products;
+    let how = "기본";
+    if (list.length < 5) {
+      const loose = parsePastedAnchors(html);
+      if (loose.length > list.length) {
+        let organic = 0;
+        const seen = new Set<string>();
+        list = loose.filter(x => !seen.has(x.productId) && seen.add(x.productId)).map(x => ({ ...x, organicRank: x.isAd ? null : ++organic }));
+        how = "링크";
+      }
+    }
+    // 내용은 남기지 않고 개수만 남긴다 (붙여 넣은 화면에는 회원의 로그인 정보가 섞여 있을 수 있다)
+    console.info("[소싱] 직접 붙여넣기", { keyword, len: manualRaw.length, shrunk: html.length, products: list.length, how, matched: Boolean(detected) });
+    if (list.length < 5) {
+      return res.status(422).json({ error: "붙여 넣은 내용에서 상품 목록을 찾지 못했습니다. 쿠팡 검색 결과 화면에서 Ctrl+A(전체 선택) → Ctrl+C(복사)한 뒤 다시 붙여 넣어 주세요. 계속 안 되면 [화면 저장 파일 올리기]를 써 보세요." });
+    }
+    parsed = { products: list, totalCount: p.totalCount, totalCountEstimated: p.totalCountEstimated };
+    await cacheSet(manualKey, parsed);
+    capturedAt = new Date().toISOString();
+    // 검색어가 확인된 화면만 순위·리뷰 기록에 쓴다
+    if (detected) {
+      await recordObservations(keyword, list);
+      await recordRankObservations(keyword, list);
+    }
+  }
+  const mineHit = parsed ? null : await cacheGet(manualKey);
+  if (parsed) {
+    /* 방금 붙여 넣은 것 */
+  } else if (mineHit?.payload?.products?.length && (!cached || mineHit.ageMs <= cached.ageMs)) {
+    // 내가 붙여 넣은 것이 공용 결과보다 새것이면 그것을 보여 준다
+    parsed = mineHit.payload;
+    servedFrom = mineHit.ageMs < 24 * 3600 * 1000 ? "cache" : "stale";
+    capturedAt = new Date(Date.now() - mineHit.ageMs).toISOString();
+  } else if (cached && cached.ageMs < 24 * 3600 * 1000) {
     parsed = cached.payload;
     servedFrom = "cache";
   } else if (COUPANG_AUTO_PAUSED) {
@@ -2378,6 +2425,7 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
     if (!cached?.payload?.products?.length) return res.status(503).json({ error: COUPANG_PAUSED_MESSAGE, paused: true });
     parsed = cached.payload;
     servedFrom = "stale";
+    capturedAt = new Date(Date.now() - cached.ageMs).toISOString();
   } else if (browserProbe) {
     // 새로 받아야 한다 — 화면이 확장프로그램으로 읽어서 다시 보낸다. 한도는 쓰지 않는다
     return res.status(200).json({ keyword, needHtml: true });
@@ -2493,6 +2541,8 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
 
   return res.status(200).json({
     keyword, products: withVelocity, market, servedFrom, pages,
+    ...(capturedAt ? { capturedAt } : {}),
+    ...(manualRaw !== null ? { manual: true } : {}),
     ...(mine.length > 0 ? { myProducts: mine } : {}),
     ...(remaining !== null ? { remaining } : {}),
     ...(parseDebug ? { parseDebug } : {}),
@@ -2694,7 +2744,32 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
   // v2 — 한 쪽(10건)만 받다가 세 쪽(30건)으로 늘렸다. 옛 항목은 9건짜리라
   // 그대로 쓰면 늘린 보람이 없다. 키를 바꿔 새로 받게 한다.
   const cacheKey = `rv:v2:${productId}`;
+  // 회원이 쿠팡 상품 화면에서 리뷰를 직접 복사해 붙여 넣은 것. 그 회원 것으로만 두고(남의 화면에 섞지 않는다), 요약에 AI를 쓰므로 한도에 넣는다
+  const manualKey = `rvm:v1:${String(decoded?.userId ?? "")}:${productId}`;
+  if (req.method === "POST" && req.body?.manual === true) {
+    const text = typeof req.body?.text === "string" ? req.body.text.slice(0, 200_000) : "";
+    const list = splitPastedReviews(text);
+    console.info("[리뷰] 직접 붙여넣기", { productId, len: text.length, reviews: list.length });
+    if (list.length < 3) return res.status(422).json({ error: "붙여 넣은 내용에서 리뷰를 3건 이상 찾지 못했습니다. 쿠팡 상품 화면의 리뷰 부분을 마우스로 넉넉히 끌어 고른 뒤 복사해 주세요." });
+    if (!decoded?.isAdmin && supabase) {
+      const limit = (await loadLimits()).reviews;
+      const rpc = await supabase.rpc("increment_feature_usage", { p_user_id: decoded.userId, p_date: kstToday(), p_feature: "reviews", p_limit: limit });
+      const d = decideQuota(limit, rpc);
+      if (!d.allow) {
+        if (d.kind === "disabled") return res.status(403).json({ error: "리뷰 분석은 현재 제공하지 않습니다.", disabled: true });
+        if (d.kind === "exceeded") return res.status(429).json({ error: `리뷰 분석은 하루 ${limit}회까지입니다.` });
+        return res.status(503).json({ error: "사용량을 확인하지 못했습니다. 잠시 후 다시 시도해주세요.", retryable: true });
+      }
+    }
+    const summary = await summarizeReviews(productName, list, decoded?.userId ?? null);
+    const payload = { productId, productName, reviewCount: list.length, samples: list.slice(0, 5), summary, manual: true, capturedAt: new Date().toISOString() };
+    if (summary && !summary.error) await cacheSet(manualKey, payload);
+    else await refundQuota(decoded?.userId, "reviews");
+    return res.status(200).json(payload);
+  }
   const cached = await cacheGet(cacheKey);
+  const mineHit = await cacheGet(manualKey);
+  if (mineHit?.payload && (!cached || mineHit.ageMs <= cached.ageMs)) return res.status(200).json({ ...mineHit.payload, cached: true });
   if (cached && cached.ageMs < 7 * 24 * 3600 * 1000) {
     return res.status(200).json({ ...cached.payload, cached: true });
   }
