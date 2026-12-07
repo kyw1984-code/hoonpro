@@ -5,6 +5,7 @@
  * data-hoonpro-ext 속성을 달고 "hoonproExtReady"를 보낸다. 요청은 postMessage로
  * 보내고, 진행 상황·결과도 postMessage로 받는다. 확장이 없으면 즐겨찾기 방식을 쓴다.
  */
+import { COUPANG_AUTO_PAUSED } from './coupangPolicy';
 import type { WingStatRow, WingWanted } from './wingStats';
 import { coupangApi } from './coupang';
 
@@ -221,6 +222,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 /** 맡겨도 되면 null, 아니면 왜 안 되는지 (서버 로그용 짧은 말) */
 export function coupangExtHold(sameJob = false): string | null {
+  // 쿠팡 정책(2026-12-04)에 따라 확장프로그램으로 쿠팡 화면을 읽지 않는다 (coupangPolicy.ts)
+  if (COUPANG_AUTO_PAUSED) return 'policy-paused';
   const g = readGuard(), now = Date.now();
   if (g.blockedAt && now - g.blockedAt < BLOCK_REST_MS) return 'rest-after-block';
   // sameJob: 방금 한 일에 이어지는 요청(2쪽 읽기)이다 — 간격은 부르는 쪽이 따로 둔다
@@ -258,6 +261,7 @@ export function coupangExtTrial(set?: boolean): boolean {
 }
 /** 지금 이 브라우저에서 쿠팡 수집을 확장프로그램에 맡길 수 있나 */
 export function coupangExtEnabled(): boolean {
+  if (COUPANG_AUTO_PAUSED) return false;
   const v = extensionVersion();
   return versionAtLeast(v, EXT_COUPANG_MIN) || (coupangExtTrial() && versionAtLeast(v, '1.3.5'));
 }

@@ -1,3 +1,4 @@
+import { COUPANG_AUTO_PAUSED, COUPANG_PAUSED_MESSAGE } from '../src/lib/coupangPolicy.js';
 import { xsFulfillment } from '../src/lib/rgFeeXs.js';
 import { readAllowed, signRead } from '../src/lib/extReadSign.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
@@ -8679,6 +8680,8 @@ async function handleWingCategoryMix(res: VercelResponse) {
 
 async function handleWingStatsSave(userId: string, req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  // 쿠팡 정책(2026-12-04)에 따라 윙 경쟁 상품 조회를 멈췄다 — 예전 화면·즐겨찾기가 보내는 것도 받지 않는다
+  if (COUPANG_AUTO_PAUSED) return res.status(503).json({ error: COUPANG_PAUSED_MESSAGE, paused: true });
   const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 120) : [];
   const int = (v: unknown, max: number) => {
     const n = Number(v);

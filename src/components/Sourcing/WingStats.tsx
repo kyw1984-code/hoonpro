@@ -4,6 +4,7 @@
  * 값은 판매자가 윙에서 즐겨찾기를 눌러 가져온다(src/lib/wingStats.ts). 한 번 가져온
  * 상품은 모두가 함께 쓰므로, 누군가 이미 조회한 상품은 누르지 않아도 보인다.
  */
+import { COUPANG_AUTO_PAUSED, COUPANG_PAUSED_MESSAGE } from '../../lib/coupangPolicy';
 import { ExtInstallButton } from '../ExtInstallGuide';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, BookmarkPlus, Check, Copy, Download, LayoutGrid, Trophy, List, Loader2, Zap } from 'lucide-react';
@@ -144,14 +145,17 @@ export function WingStatsBar({ keyword, products, stats, view, onView, onSaved }
             </button>
           ))}
         </div>
-        {missing.length > 0 && ext && (
+        {COUPANG_AUTO_PAUSED && missing.length > 0 && (
+          <span className="rounded-control border border-line px-3 py-1.5 text-[12px] text-ink-3" title={COUPANG_PAUSED_MESSAGE}>판매 데이터 가져오기 일시 중단 — 공지사항 참고</span>
+        )}
+        {!COUPANG_AUTO_PAUSED && missing.length > 0 && ext && (
           <button onClick={() => void fetchViaExtension()} disabled={!!extBusy}
             className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60">
             {extBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
             {extBusy ? '가져오는 중' : `데이터 가져오기 (${Math.min(missing.length, EXT_MAX_ITEMS)}개)`}
           </button>
         )}
-        {missing.length > 0 && !ext && (
+        {!COUPANG_AUTO_PAUSED && missing.length > 0 && !ext && (
           <button onClick={() => setOpen(o => !o)} className="rounded-control border border-line px-3 py-1.5 text-[12px] font-semibold text-ink-2 hover:border-line-strong hover:text-ink">
             {open ? '닫기' : `나머지 ${Math.min(missing.length, WING_MAX_ITEMS)}개 가져오기`}
           </button>
