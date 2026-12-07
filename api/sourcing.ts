@@ -1,3 +1,4 @@
+import { COUPANG_AUTO_PAUSED, COUPANG_PAUSED_MESSAGE } from "../src/lib/coupangPolicy.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { parseSet, medianUnitPrice } from "../src/lib/setProduct.js";
 import { buildSellerProfile, sellerFit, blendScore, type SellerProfile } from "../src/lib/sellerFit.js";
@@ -38,7 +39,8 @@ const NAVER_DATALAB_CLIENT_ID = (process.env.NAVER_DATALAB_CLIENT_ID || "").trim
 const NAVER_DATALAB_CLIENT_SECRET = (process.env.NAVER_DATALAB_CLIENT_SECRET || "").trim();
 const NAVER_AD_SECRET_KEY = (process.env.NAVER_AD_SECRET_KEY || "").trim();
 const NAVER_AD_CUSTOMER_ID = (process.env.NAVER_AD_CUSTOMER_ID || "").trim();
-const BRIGHTDATA_API_TOKEN = (process.env.BRIGHTDATA_API_TOKEN || "").trim();
+// 쿠팡 정책(2026-12-04)에 따라 서버 수집을 멈춘 동안에는 토큰이 없는 것처럼 둔다 — 수집 함수·크론이 모두 건너뛴다
+const BRIGHTDATA_API_TOKEN = COUPANG_AUTO_PAUSED ? "" : (process.env.BRIGHTDATA_API_TOKEN || "").trim();
 const BRIGHTDATA_UNLOCKER_ZONE = (process.env.BRIGHTDATA_UNLOCKER_ZONE || "web_unlocker1").trim();
 
 const supabase =
@@ -1707,6 +1709,8 @@ async function handleRankWatch(req: VercelRequest, res: VercelResponse, decoded:
 
   // 확장프로그램이 판매자 브라우저로 읽은 검색 화면 한 쪽을 받아 보관한다. 뒤이은 "지금 확인"·쿠팡 분석이
   // 이것을 쓴다 — 서버가 따로 수집하지 않아 빠르고, 외부 비용·일일 한도가 들지 않는다.
+  if (COUPANG_AUTO_PAUSED && action === "page-put") return res.status(200).json({ ok: false, paused: true });
+  if (COUPANG_AUTO_PAUSED && action === "check") return res.status(503).json({ error: COUPANG_PAUSED_MESSAGE, paused: true });
   if (action === "page-put") {
     const keyword = typeof req.query.keyword === "string" ? req.query.keyword.trim() : "";
     const page = Math.min(RANK_MAX_PAGES, Math.max(1, Math.round(Number(req.query.page) || 1)));
@@ -2347,11 +2351,12 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
   if (!keyword) return res.status(400).json({ error: "keyword가 필요합니다." });
   // 확장프로그램이 판매자 브라우저에서 읽어 온 쿠팡 검색 화면. 판매자 본인의 접속이라
   // 차단이 거의 없고 몇 초면 온다. 있으면 이것부터 쓰고, 못 읽으면 아래 수집으로 넘어간다.
-  const browserHtml = req.method === "POST" && typeof req.body?.html === "string"
+  // 수집을 멈춘 동안에는 확장프로그램이 보낸 화면도 받지 않는다 (예전 화면을 열어 둔 브라우저가 계속 보내지 않게)
+  const browserHtml = !COUPANG_AUTO_PAUSED && req.method === "POST" && typeof req.body?.html === "string"
     && req.body.html.length >= 20000 && req.body.html.length <= 4_000_000 ? (req.body.html as string) : null;
-  const browserProbe = req.query.browser === "1";
+  const browserProbe = !COUPANG_AUTO_PAUSED && req.query.browser === "1";
   if (typeof req.query.ext === "string" && req.query.ext) console.warn("[소싱] 확장프로그램 수집 실패 → 서버 수집", { keyword, ext: req.query.ext.slice(0, 300) });
-  if (!BRIGHTDATA_API_TOKEN && !browserHtml && !browserProbe) {
+  if (!COUPANG_AUTO_PAUSED && !BRIGHTDATA_API_TOKEN && !browserHtml && !browserProbe) {
     return res.status(500).json({
       error:
         "Bright Data API 토큰이 설정되지 않았습니다. Vercel 환경변수에 BRIGHTDATA_API_TOKEN을 등록하고, brightdata.com 대시보드에서 Web Unlocker 존을 만든 뒤 존 이름을 BRIGHTDATA_UNLOCKER_ZONE에 등록해주세요.",
@@ -2368,6 +2373,11 @@ async function handleProducts(req: VercelRequest, res: VercelResponse, decoded: 
   if (cached && cached.ageMs < 24 * 3600 * 1000) {
     parsed = cached.payload;
     servedFrom = "cache";
+  } else if (COUPANG_AUTO_PAUSED) {
+    // 새로 수집하지 않는다. 받아 둔 것이 있으면 오래됐더라도 그것을 보여 주고, 없으면 까닭을 알린다
+    if (!cached?.payload?.products?.length) return res.status(503).json({ error: COUPANG_PAUSED_MESSAGE, paused: true });
+    parsed = cached.payload;
+    servedFrom = "stale";
   } else if (browserProbe) {
     // 새로 받아야 한다 — 화면이 확장프로그램으로 읽어서 다시 보낸다. 한도는 쓰지 않는다
     return res.status(200).json({ keyword, needHtml: true });
@@ -2674,12 +2684,12 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
   const productName = typeof req.query.name === "string" ? req.query.name.trim().slice(0, 200) : "상품";
   if (!productId) return res.status(400).json({ error: "상품 URL 또는 상품번호가 필요합니다." });
   // 확장프로그램이 판매자 브라우저에서 읽어 온 리뷰 응답(쪽마다 JSON 문자열). 있으면 이것부터 쓴다.
-  const browserPages: string[] = req.method === "POST" && Array.isArray(req.body?.pages)
+  const browserPages: string[] = !COUPANG_AUTO_PAUSED && req.method === "POST" && Array.isArray(req.body?.pages)
     ? (req.body.pages as unknown[]).filter((t): t is string => typeof t === "string" && t.length > 0 && t.length <= 800_000).slice(0, 6)
     : [];
-  const browserProbe = req.query.browser === "1";
+  const browserProbe = !COUPANG_AUTO_PAUSED && req.query.browser === "1";
   if (typeof req.query.ext === "string" && req.query.ext) console.warn("[리뷰] 확장프로그램 수집 실패 → 서버 수집", { productId, ext: req.query.ext.slice(0, 160) });
-  if (!BRIGHTDATA_API_TOKEN && browserPages.length === 0 && !browserProbe) return res.status(500).json({ error: "Bright Data API 토큰이 설정되지 않았습니다." });
+  if (!COUPANG_AUTO_PAUSED && !BRIGHTDATA_API_TOKEN && browserPages.length === 0 && !browserProbe) return res.status(500).json({ error: "Bright Data API 토큰이 설정되지 않았습니다." });
 
   // v2 — 한 쪽(10건)만 받다가 세 쪽(30건)으로 늘렸다. 옛 항목은 9건짜리라
   // 그대로 쓰면 늘린 보람이 없다. 키를 바꿔 새로 받게 한다.
@@ -2687,6 +2697,11 @@ async function handleReviews(req: VercelRequest, res: VercelResponse, decoded: a
   const cached = await cacheGet(cacheKey);
   if (cached && cached.ageMs < 7 * 24 * 3600 * 1000) {
     return res.status(200).json({ ...cached.payload, cached: true });
+  }
+  // 수집을 멈춘 동안: 받아 둔 분석이 있으면 오래됐더라도 보여 주고, 없으면 까닭을 알린다
+  if (COUPANG_AUTO_PAUSED) {
+    if (cached?.payload) return res.status(200).json({ ...cached.payload, cached: true });
+    return res.status(503).json({ error: COUPANG_PAUSED_MESSAGE, paused: true });
   }
 
   // 두 단계로 나눠 부를 수 있다. stage=collect는 리뷰만 모아 바로 돌려주고
@@ -3217,7 +3232,7 @@ async function handleCron(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: "unauthorized" });
   }
   if (!supabase || !BRIGHTDATA_API_TOKEN) {
-    return res.status(200).json({ ok: false, reason: "supabase 또는 Bright Data 미설정" });
+    return res.status(200).json({ ok: false, reason: COUPANG_AUTO_PAUSED ? "쿠팡 정책에 따라 수집 중단 (coupangPolicy.ts)" : "supabase 또는 Bright Data 미설정" });
   }
 
   // 저장 공간 정리 — 캐시 30일, 리뷰 관측 기록 90일 보존 (무한 성장 방지)
