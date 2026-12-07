@@ -1,4 +1,5 @@
 import { COUPANG_AUTO_PAUSED, COUPANG_PAUSED_MESSAGE } from '../src/lib/coupangPolicy.js';
+import { aggregateWingReport, wingReportVendor } from '../src/lib/wingReport.js';
 import { xsFulfillment } from '../src/lib/rgFeeXs.js';
 import { readAllowed, signRead } from '../src/lib/extReadSign.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
@@ -2943,40 +2944,39 @@ async function handleWingReportInspect(userId: string, req: VercelRequest, res: 
   const fileName = u.pathname.split('/').pop() ?? '';
   // 파일 이름은 업체코드로 시작한다 — 연결한 쿠팡 계정의 것이 아니면 쓰지 않는다
   if (!acc || !supabase || !fileName.startsWith(`${acc.vendor_id}-`)) return res.status(200).json({ ok: true, saved: 0, sheets: sheets.map(x => ({ name: x.name, rows: x.rows, columns: x.header.length })) });
-  const agg = new Map<string, { qty: number; inout: number; ship: number; size: string }>();
-  const readSheet = (name: string, feeLabel: RegExp, field: 'inout' | 'ship', countQty: boolean) => {
-    const ws = wb.Sheets[name];
-    if (!ws) return 0;
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', blankrows: false });
-    const h = rows.findIndex(r => (r as unknown[]).some(c => String(c).trim() === '옵션ID'));
-    if (h < 0) return 0;
-    const head = (rows[h] as unknown[]).map(c => String(c).trim()), sub = ((rows[h + 1] as unknown[]) ?? []).map(c => String(c).trim());
-    const iOpt = head.indexOf('옵션ID'), iQty = head.indexOf('판매수량'), iSize = head.findIndex(c => /상품 사이즈/.test(c));
-    const iFee = sub.findIndex(c => feeLabel.test(c));
-    if (iOpt < 0 || iFee < 0) return 0;
-    let n = 0;
-    for (const row of rows.slice(h + 2) as unknown[][]) {
-      const id = String(row[iOpt] ?? '').trim();
-      const fee = Number(row[iFee]);
-      if (!/^\d{5,}$/.test(id) || !Number.isFinite(fee)) continue;
-      const a = agg.get(id) ?? { qty: 0, inout: 0, ship: 0, size: '' };
-      a[field] += fee;
-      if (countQty && iQty >= 0) a.qty += Number(row[iQty]) || 0;
-      if (iSize >= 0 && !a.size) a.size = String(row[iSize] ?? '').trim().slice(0, 20);
-      agg.set(id, a); n++;
-    }
-    return n;
-  };
-  const inoutRows = readSheet('입출고비', /^할인적용가/, 'inout', true);
-  const shipRows = readSheet('배송비', /^최종비용$/, 'ship', inoutRows === 0);
+  const { fees, inoutRows, shipRows } = aggregateWingReport(name => (wb.Sheets[name] ? XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '', blankrows: false }) : null));
   const now = new Date().toISOString();
-  const rowsOut = [...agg.entries()].filter(([, a]) => a.qty > 0 && a.inout + a.ship > 0).map(([id, a]) => ({ user_id: userId, vendor_item_id: id, qty: Math.round(a.qty), inout_fee: a.inout, ship_fee: a.ship, size: a.size || null, updated_at: now }));
+  const rowsOut = fees.map(a => ({ user_id: userId, vendor_item_id: a.id, qty: a.qty, inout_fee: a.inout, ship_fee: a.ship, size: a.size || null, updated_at: now }));
   if (rowsOut.length > 0) {
     const { error } = await supabase.from('coupang_wing_unit_fees').upsert(rowsOut, { onConflict: 'user_id,vendor_item_id' });
     if (error) return res.status(500).json({ error: '옵션별 청구액을 저장하지 못했습니다.' });
   }
   console.info('wing unit fees —', JSON.stringify({ userId, inoutRows, shipRows, options: rowsOut.length }));
   return res.status(200).json({ ok: true, saved: rowsOut.length, sheets: sheets.map(x => ({ name: x.name, rows: x.rows, columns: x.header.length })) });
+}
+
+// 회원이 윙에서 직접 내려받은 입출고비·배송비 리포트 — 화면이 파일을 읽어 옵션별 합계만 보낸다 (src/lib/wingReport.ts).
+// 쇼크트리는 윙에 접속하지 않는다. 파일 이름이 다른 업체코드로 시작하면 받지 않는다 (다른 계정의 숫자가 섞이면 안 된다).
+async function handleWingUnitFeesUpload(userId: string, req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  if (!supabase) return res.status(500).json({ error: 'DB 미설정' });
+  const acc = await loadAccount(userId);
+  if (!acc) return res.status(400).json({ error: '쿠팡 계정을 먼저 연결해 주세요.' });
+  const vendor = wingReportVendor(String(req.body?.filename ?? '').slice(0, 200));
+  if (vendor && vendor !== acc.vendor_id) return res.status(409).json({ error: '쇼크트리에 연결한 쿠팡 계정과 다른 계정의 리포트입니다. 같은 계정의 윙에서 받은 파일을 올려 주세요.' });
+  const list = Array.isArray(req.body?.fees) ? (req.body.fees as any[]).slice(0, 20000) : [];
+  const now = new Date().toISOString();
+  const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n < 1e11 ? n : NaN; };
+  const rowsOut = list
+    .map(f => ({ user_id: userId, vendor_item_id: String(f?.id ?? '').trim(), qty: Math.round(num(f?.qty)), inout_fee: num(f?.inout), ship_fee: num(f?.ship), size: typeof f?.size === 'string' && f.size ? f.size.slice(0, 20) : null, updated_at: now }))
+    .filter(r => /^\d{5,20}$/.test(r.vendor_item_id) && r.qty > 0 && Number.isFinite(r.inout_fee) && Number.isFinite(r.ship_fee) && r.inout_fee + r.ship_fee > 0);
+  if (rowsOut.length === 0) return res.status(422).json({ error: '파일에서 옵션별 입출고비·배송비를 찾지 못했습니다. 윙의 "입출고비·배송비" 리포트(엑셀)가 맞는지 확인해 주세요.' });
+  for (let i = 0; i < rowsOut.length; i += 500) {
+    const { error } = await supabase.from('coupang_wing_unit_fees').upsert(rowsOut.slice(i, i + 500), { onConflict: 'user_id,vendor_item_id' });
+    if (error) return res.status(500).json({ error: '옵션별 청구액을 저장하지 못했습니다.' });
+  }
+  console.info('wing unit fees upload —', JSON.stringify({ userId, options: rowsOut.length, vendorInName: Boolean(vendor) }));
+  return res.status(200).json({ ok: true, saved: rowsOut.length });
 }
 
 async function loadAccount(userId: string): Promise<AccountRow | null> {
@@ -3615,6 +3615,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       case 'ext-read-sign': {
         // 확장프로그램 범용 읽기 — 허용 목록에 있는 주소에만 서명해 준다. 서명이 없으면 확장프로그램이 읽지 않는다.
         if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+        // 쿠팡 정책(coupangPolicy.ts): 확장프로그램이 윙·광고센터를 뒤에서 읽는 것도 멈춘다. 서명이 없으면 확장프로그램은 읽지 않는다
+        if (COUPANG_AUTO_PAUSED) return res.status(503).json({ error: COUPANG_PAUSED_MESSAGE, paused: true });
         const site = String(req.body?.site ?? '');
         const asks = Array.isArray(req.body?.requests) ? req.body.requests.slice(0, 20) : [];
         if (asks.length === 0 || !asks.every((q: any) => readAllowed(site, q))) {
@@ -3627,6 +3629,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       case 'ali-saved': return await handleAliSaved(userId, req, res);
       case 'wing-actual': return await handleWingActual(userId, req, res);
       case 'wing-report-inspect': return await handleWingReportInspect(userId, req, res);
+      case 'wing-unit-fees': return await handleWingUnitFeesUpload(userId, req, res);
       case 'ext-capture': {
         // 확장프로그램 진단 기록 (1688 연결 진단 등) — 주소·항목 이름·응답 생김새뿐, 값은 오지 않는다.
         // 한 줄이 길면 로그가 잘려서 요청 하나씩 나눠 적는다.

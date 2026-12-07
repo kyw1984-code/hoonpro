@@ -13,6 +13,8 @@ import { ymdToIso } from '../../lib/adCollector';
 import { ADS_URL, base64ToBuffer, getExtLoginStatus, runAdReportViaExtension, waitForExtension } from '../../lib/hoonproExt';
 import { saveAdReportBuffer } from '../../lib/adReportSave';
 import { coupangApi, sinceText } from '../../lib/coupang';
+import { COUPANG_AUTO_PAUSED } from '../../lib/coupangPolicy';
+import { AdReportUpload } from '../AdCenter/AdReportUpload';
 
 const DAY_CHOICES = [7, 14, 30, 90] as const;
 const AUTO_KEY = 'hoonpro_ad_auto_refresh';
@@ -41,6 +43,7 @@ export function AdDataSource({ meta, onLoaded, onFile, fileName, error }: {
 
   // 확장프로그램과 광고센터 로그인 상태 — 탭을 열고 닫으면 바뀌므로 몇 초마다 다시 본다
   useEffect(() => {
+    if (COUPANG_AUTO_PAUSED) return; // 광고센터를 대신 읽지 않는다 — 로그인 상태도 살피지 않는다
     let alive = true;
     const check = async () => {
       const v = await waitForExtension(1200);
@@ -82,7 +85,7 @@ export function AdDataSource({ meta, onLoaded, onFile, fileName, error }: {
 
   // 자동 새로 받기: 켜 두었고, 준비가 됐고, 보고서가 없거나 오래됐으면 화면을 열 때 한 번 받는다
   useEffect(() => {
-    if (!auto || autoRan.current || !ext || adsOn !== true || busy) return;
+    if (COUPANG_AUTO_PAUSED || !auto || autoRan.current || !ext || adsOn !== true || busy) return;
     const age = meta ? Date.now() - new Date(meta.savedAt).getTime() : Infinity;
     if (age < STALE_MS) return;
     autoRan.current = true;
@@ -97,6 +100,32 @@ export function AdDataSource({ meta, onLoaded, onFile, fileName, error }: {
       <span>{children}</span>
     </li>
   );
+
+  // 쿠팡 정책으로 광고센터를 대신 읽는 길을 멈췄다 — 회원이 직접 받은 보고서 파일을 올려 분석한다
+  if (COUPANG_AUTO_PAUSED) {
+    return (
+      <div className="mb-8 rounded-panel border border-accent/40 bg-paper p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-ink">광고 보고서 파일을 올려 분석</h2>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-ink-2">
+              쿠팡이 12월 4일부터 프로그램이 쿠팡 화면을 대신 읽는 것을 금지해, 버튼으로 가져오던 방식을 멈췄습니다.
+              광고센터에서 보고서를 직접 내려받아 올리면 아래에 분석이 나오고 정산AI 순이익에도 반영됩니다.
+            </p>
+          </div>
+          {meta && (
+            <div className="shrink-0 rounded-control border border-line bg-paper-2 px-3 py-2 text-right">
+              <p className="text-[11px] text-ink-3">지금 보고 있는 보고서</p>
+              <p className="text-[12.5px] font-semibold text-ink">{meta.from} ~ {meta.to}</p>
+              <p className="text-[11px] text-ink-3">{sinceText(meta.savedAt)} 올림</p>
+            </div>
+          )}
+        </div>
+        <div className="mt-4"><AdReportUpload onSaved={onLoaded} /></div>
+        {error && <p className="mt-2 text-[12.5px] font-medium text-critical">{error}</p>}
+      </div>
+    );
+  }
 
   return (
     <div className="mb-8 space-y-3">

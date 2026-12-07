@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Loader2, MessageSquareText, Search } from 'lucide-react';
 import { getToken } from '../lib/auth';
 import { SaveToWorksButton } from './SaveToWorks';
+import { ReviewPasteSlot } from './Sourcing/CoupangPaste';
 
 const authHeaders = (): Record<string, string> => {
   const token = getToken();
@@ -216,7 +217,8 @@ export function ReviewAnalyzer() {
               )}
             </div>
           )}
-          <ReviewSummaryView data={data} />
+          {!data.paused && <ReviewSummaryView data={data} />}
+          <ReviewPasteSlot data={data} product={input.trim()} name={name} onResult={setData} />
           <div className="mt-4 border-t border-line pt-4">
             <SaveReviewButton data={data} />
           </div>
