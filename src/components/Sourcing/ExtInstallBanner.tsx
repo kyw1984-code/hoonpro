@@ -9,7 +9,6 @@ import { useEffect, useState } from 'react';
 import { Download, Puzzle } from 'lucide-react';
 import { waitForExtension } from '../../lib/hoonproExt';
 import { ExtInstallButton } from '../ExtInstallGuide';
-import { COUPANG_AUTO_PAUSED } from '../../lib/coupangPolicy';
 
 export function ExtInstallBanner() {
   // 확인이 끝나기 전에는 그리지 않는다 — 설치한 사람에게 잠깐 번쩍이지 않게
@@ -22,8 +21,7 @@ export function ExtInstallBanner() {
     window.addEventListener('focus', check);
     return () => { alive = false; window.removeEventListener('focus', check); };
   }, []);
-  // 확장프로그램으로 채우던 경쟁 상품 자료를 멈춘 동안에는 설치를 권하지 않는다
-  if (COUPANG_AUTO_PAUSED || installed !== false) return null;
+  if (installed !== false) return null;
 
   return (
     <div className="rounded-panel border-2 border-accent bg-accent-soft p-4 sm:p-5">

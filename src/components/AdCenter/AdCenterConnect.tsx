@@ -19,8 +19,6 @@ import { AD_COLLECT_DAYS, buildAdBookmarklet, ymdToIso } from '../../lib/adColle
 import { base64ToBuffer, runAdReportViaExtension, waitForExtension } from '../../lib/hoonproExt';
 import { saveAdReportBuffer } from '../../lib/adReportSave';
 import { coupangApi, sinceText } from '../../lib/coupang';
-import { COUPANG_AUTO_PAUSED } from '../../lib/coupangPolicy';
-import { AdReportUpload } from './AdReportUpload';
 
 /** 고를 수 있는 수집 기간 */
 const DAY_CHOICES = [30, 90, 180, 365] as const;
@@ -102,28 +100,6 @@ export function AdCenterConnect({ compact = false, bookmarkOnly = false }: { com
     : span === null
       ? '아직 없음'
       : `${span.first} ~ ${span.last} · ${span.days}일 (마지막 ${sinceText(`${span.last}T00:00:00+09:00`)})`;
-
-  // 쿠팡 정책으로 광고센터를 대신 읽는 길(확장프로그램·즐겨찾기)을 멈췄다 — 회원이 직접 받은 보고서 파일을 올린다
-  if (COUPANG_AUTO_PAUSED) {
-    return (
-      <div className="rounded-panel border border-line bg-paper px-5 py-4">
-        <div className="flex flex-wrap items-start gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-accent-soft">
-            <Megaphone className="h-4 w-4 text-accent" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold text-ink">광고비 넣기 — 광고센터 보고서 파일 올리기</h3>
-            <p className="mt-1 text-[12px] leading-relaxed text-ink-2">
-              쿠팡이 12월 4일부터 프로그램이 쿠팡 화면을 대신 읽는 것을 금지해, 버튼으로 가져오던 방식을 멈췄습니다.
-              광고센터에서 보고서를 직접 내려받아 올리면 예전과 똑같이 순이익과 광고분석AI에 반영됩니다.
-            </p>
-            <p className="mt-1 text-[11.5px] text-ink-3">광고비 들어온 기간: {last}</p>
-          </div>
-        </div>
-        <div className="mt-3"><AdReportUpload compact={compact} onSaved={loadSpan} /></div>
-      </div>
-    );
-  }
 
   return (
     <div className="rounded-panel border border-line bg-paper px-5 py-4">

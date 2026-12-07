@@ -718,7 +718,6 @@ export const coupangApi = {
   /** 윙 실제 청구액 — 저장해 둔 것 읽기 / 확장프로그램이 읽어 온 것 저장 */
   wingActual: (from: string, to: string) => request<{ actual: WingActual | null }>(`wing-actual&from=${from}&to=${to}`),
   wingActualSave: (body: { from: string; to: string; vendorId?: string; raw: unknown }) => request<{ actual: WingActual }>('wing-actual', { method: 'POST', body }),
-  wingUnitFeesUpload: (body: { filename: string; fees: Array<{ id: string; qty: number; inout: number; ship: number; size: string }> }) => request<{ ok: true; saved: number }>('wing-unit-fees', { method: 'POST', body }),
   wingReportInspect: (url: string) => request<{ ok: true; saved?: number; sheets: Array<{ name: string; rows: number; columns: number }> }>('wing-report-inspect', { method: 'POST', body: { url } }),
   /** 확장프로그램 범용 읽기 — 허용된 주소에 서버 서명을 받는다 */
   extReadSign: (body: { site: 'wing' | 'ads'; requests: Array<{ path: string; method?: string; body?: string }> }) => request<{ signed: Array<{ exp: number; sig: string }> }>('ext-read-sign', { method: 'POST', body }),
