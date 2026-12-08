@@ -21,7 +21,6 @@ const ALLOWED_MODELS = [
   'gpt-image-1.5',
   'gpt-image-1-mini',
   'gpt-image-1',
-  'chatgpt-image-latest',
   'gemini-3.1-flash-image',
   'gemini-3-pro-image',
   'gemini-2.5-flash-image',

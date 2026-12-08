@@ -468,7 +468,6 @@ const MODEL_OPTIONS = [
   { value: 'gpt-image-1.5', label: 'GPT Image 1.5 (이전 고품질)', desc: '프롬프트 준수 우수 · 기존 안정 버전' },
   { value: 'gpt-image-1-mini', label: 'GPT Image 1 Mini (저비용)', desc: '비용 절감용 · 대량 초안 생성에 적합' },
   { value: 'gpt-image-1', label: 'GPT Image 1 (구버전)', desc: '2026-10-23 폐기 예정' },
-  { value: 'chatgpt-image-latest', label: 'ChatGPT Image Latest', desc: 'ChatGPT 이미지 계열 최신 alias · 변경 가능성 있음' },
   { value: 'gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image (Nano Banana 2)', desc: 'Gemini 최신 고효율 이미지 · 선택 시 카피/기획도 Gemini로 처리' },
   { value: 'gemini-3-pro-image', label: 'Gemini 3 Pro Image (Nano Banana Pro)', desc: 'Gemini 고품질 이미지 · 복잡한 지시/텍스트/제품 연출에 강함' },
   { value: 'gemini-2.5-flash-image', label: 'Gemini 2.5 Flash Image', desc: '빠른 이미지 생성/편집 · 기존 Nano Banana 계열' },

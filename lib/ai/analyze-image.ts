@@ -18,7 +18,6 @@ const OPENAI_IMAGE_MODELS = [
   'gpt-image-1.5',
   'gpt-image-1-mini',
   'gpt-image-1',
-  'chatgpt-image-latest',
 ];
 
 const GEMINI_IMAGE_MODELS = [
