@@ -87,6 +87,23 @@ export function couponFallbackOf(e: unknown): CouponFallback | null {
 
 export const fetchBillingStatus = () => call<BillingStatus>('status');
 export const validateCoupon = (code: string, planId: string) => call<CouponPreview>('coupon-validate', { code, planId });
+/** 이미 구독 중인 사람의 쿠폰 등록 결과 (dryRun이면 미리보기) */
+export interface CouponRedeemResult {
+  ok: boolean;
+  dryRun?: boolean;
+  /** 무엇이 달라지는지 한 줄 설명 */
+  description: string;
+  /** 늘어나는 이용 일수 */
+  extendDays: number;
+  nextBillingAt: string | null;
+  currentPeriodEnd: string | null;
+  /** 다음 결제에서 깎이는 공급가 (할인을 붙이지 않으면 0) */
+  discount: number;
+  /** 다음 결제 예정액 (부가세 포함) */
+  nextAmount: number;
+}
+export const redeemCoupon = (code: string, dryRun = false) =>
+  call<CouponRedeemResult>('coupon-redeem', { code, dryRun });
 export const subscribeWithCard = (authKey: string, customerKey: string, planId: string, couponCode?: string) =>
   call<{ ok: boolean; status: string; nextBillingAt: string }>('subscribe', { authKey, customerKey, planId, couponCode });
 export const cancelSubscription = (reason?: string, reasonDetail?: string) =>
