@@ -299,6 +299,13 @@ create unique index if not exists idx_redemption_ci
 
 alter table coupon_redemptions enable row level security;
 
+-- 관리자 화면의 '쿠폰 적용 내역'용. 같은 쿠폰이라도 신규 구독 때 쓴 것과
+-- 이미 구독 중에 추가한 것은 혜택이 들어가는 방식이 다르다(첫 결제 할인 vs
+-- 기간 연장·다음 결제 할인). 무엇이 실제로 반영됐는지 한 줄로 남긴다.
+alter table coupon_redemptions add column if not exists kind text;   -- subscribe | existing
+alter table coupon_redemptions add column if not exists detail text; -- 적용 내용 한 줄
+create index if not exists idx_redemption_created on coupon_redemptions(created_at desc);
+
 -- 친구 추천 양방향 보상 — 친구가 결제를 마치면 추천인의 다음 결제도 깎아준다.
 -- 구독 행의 coupon_id는 한 칸뿐이라 여기에 얹으면 친구가 쓴 쿠폰이 지워진다.
 -- 별도 줄로 쌓아 두고 결제할 때 오래된 것부터 하나씩 쓴다.

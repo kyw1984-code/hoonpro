@@ -27,7 +27,7 @@ const wrapEmail = (heading: string, bodyHtml: string) =>
 //   refund           환불 — 7일 이내 미사용 전액, 그 외 잔여 기간 일할
 //   webhook          토스 결제 상태 변경 수신 (paymentKey 재조회로 검증)
 //   charge-due       크론 — 결제일 청구 + D+1/D+3 재시도 + 7일 전 사전 고지
-//   admin-*          관리자 — 쿠폰 관리 / 구독 현황
+//   admin-*          관리자 — 쿠폰 관리 · 적용 내역 / 구독 현황
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -281,6 +281,25 @@ async function checkCoupon(coupon: CouponRow | null, userId: string, ci: string 
     if (byCi && byCi.length > 0) return '이미 사용한 쿠폰입니다.';
   }
   return null;
+}
+
+/**
+ * 쿠폰 사용 기록을 남긴다. kind·detail은 관리자 화면의 '쿠폰 적용 내역'용이다.
+ *
+ * 두 칸은 나중에 붙인 칸이라 마이그레이션 전 DB에는 없다. 그때는 칸 없이
+ * 다시 넣는다 — 내역 한 줄 때문에 쿠폰 사용 자체가 막히면 안 된다.
+ */
+async function insertRedemption(row: {
+  coupon_id: string; user_id: string; ci: string | null; subscription_id: string;
+  kind: 'subscribe' | 'existing'; detail: string;
+}) {
+  const first = await supabase.from('coupon_redemptions').insert(row);
+  if (!first.error || first.error.code === '23505') return first;
+  if (first.error.code === '42703' || first.error.code === 'PGRST204') {
+    const { kind: _k, detail: _d, ...base } = row;
+    return await supabase.from('coupon_redemptions').insert(base);
+  }
+  return first;
 }
 
 /** 월간 플랜 정가 (공급가). 추천 보상액의 기준이다 */
@@ -658,6 +677,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (action === 'admin-stats') return await adminStats(res);
       if (action === 'admin-revenue') return await adminRevenue(res);
       if (action === 'admin-coupons') return await adminCoupons(res);
+      if (action === 'admin-coupon-redemptions') return await adminCouponRedemptions(req, res);
       if (action === 'admin-coupon-create') return await adminCouponCreate(req, res);
       if (action === 'admin-coupon-update') return await adminCouponUpdate(req, res);
       if (action === 'admin-coupon-delete') return await adminCouponDelete(req, res);
@@ -870,11 +890,13 @@ async function couponRedeem(user: any, req: VercelRequest, res: VercelResponse) 
 
   // 사용 기록을 먼저 남겨 자리를 잡는다. unique(coupon_id, user_id / ci)가
   // 동시에 두 번 누른 요청 중 하나를 막는다 — 기간이 두 번 늘어나면 안 된다.
-  const { error: redeemError } = await supabase.from('coupon_redemptions').insert({
+  const { error: redeemError } = await insertRedemption({
     coupon_id: c.id,
     user_id: user.userId,
     ci: userRow?.ci ?? null,
     subscription_id: sub.id,
+    kind: 'existing',
+    detail: description,
   });
   if (redeemError) {
     if (redeemError.code === '23505') return res.status(409).json({ error: '이미 사용한 쿠폰입니다.' });
@@ -1053,11 +1075,15 @@ async function subscribe(user: any, req: VercelRequest, res: VercelResponse) {
   if (coupon) {
     // unique 제약(coupon_id+user_id, coupon_id+ci)이 동시 요청의 중복 사용을 막는다.
     // 삽입이 실패하면 이미 사용한 쿠폰이므로 사용 횟수를 올리지 않는다.
-    const { error: redeemError } = await supabase.from('coupon_redemptions').insert({
+    const { error: redeemError } = await insertRedemption({
       coupon_id: coupon.id,
       user_id: user.userId,
       ci: userRow?.ci ?? null,
       subscription_id: subId,
+      kind: 'subscribe',
+      detail: isTrial
+        ? `${trialDays}일 무료로 시작 (첫 결제일 ${periodEnd})`
+        : `첫 결제 ${won(amount)}${discount > 0 ? ` (할인 ${won(withVat(discount).total)} · 부가세 포함)` : ''}`,
     });
     if (!redeemError) {
       await supabase.rpc('increment_coupon_redeemed', { p_coupon_id: coupon.id })
@@ -1971,6 +1997,36 @@ async function adminCouponDelete(req: VercelRequest, res: VercelResponse) {
   const { error } = await supabase.from('coupons').delete().eq('id', id);
   if (error) return res.status(500).json({ error: '쿠폰을 삭제하지 못했습니다.' });
   return res.status(200).json({ ok: true, code: coupon.code });
+}
+
+/**
+ * 쿠폰 적용 내역 — 누가 언제 어떤 쿠폰을 써서 무엇을 받았는지.
+ * couponId를 주면 그 쿠폰만, kind(subscribe | existing)를 주면 그 구분만.
+ * 최근 것부터 200건.
+ */
+async function adminCouponRedemptions(req: VercelRequest, res: VercelResponse) {
+  const couponId = String(req.body?.couponId || '').trim();
+  let q = supabase
+    .from('coupon_redemptions')
+    .select('*, users(name, email), coupons(code, type, value, trial_days, duration_cycles)')
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (couponId) q = q.eq('coupon_id', couponId);
+  // 구분으로 좁힌다 — 특히 '구독 중 추가'만 모아 보는 용도
+  const kind = String(req.body?.kind || '');
+  if (kind === 'subscribe' || kind === 'existing') q = q.eq('kind', kind);
+  const { data, error } = await q;
+  if (error) return res.status(500).json({ error: '쿠폰 적용 내역을 불러오지 못했습니다.' });
+  return res.status(200).json({
+    redemptions: (data ?? []).map((r: any) => ({
+      id: r.id,
+      createdAt: r.created_at,
+      kind: r.kind ?? null,
+      detail: r.detail ?? null,
+      user: r.users ? { name: r.users.name, email: r.users.email } : null,
+      coupon: r.coupons ?? null,
+    })),
+  });
 }
 
 async function adminCouponCreate(req: VercelRequest, res: VercelResponse) {
