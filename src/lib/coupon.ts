@@ -129,3 +129,71 @@ export function stillDiscounted(sub: {
 
 /** 아직 할인이 살아 있을 수 있는 구독 상태. 해지·만료된 구독은 지워도 영향이 없다 */
 export const LIVE_COUPON_STATUSES = ['trial', 'active', 'past_due', 'paused'];
+
+// ── 이미 구독 중인 사람이 쿠폰을 넣을 때 ─────────────────────
+//
+// 신규 구독은 쿠폰을 결제와 함께 처리한다(api/billing.ts subscribe). 이미
+// 구독 중인 사람은 결제를 새로 하지 않으므로 쿠폰의 두 혜택을 이렇게 바꿔 준다.
+//   무료 일수 → 다음 결제일과 이용 종료일을 그만큼 뒤로 민다
+//   할인      → 다음 결제부터 쿠폰의 회차만큼 할인한다
+//
+// 할인은 구독 행에 한 칸(coupon_id)뿐이다. 이미 할인을 받고 있는데 덮어쓰면
+// 남아 있던 할인이 말없이 사라진다. 그래서 할인이 살아 있으면 새 할인 쿠폰은
+// 받지 않고, 지금 할인이 끝난 뒤에 넣도록 안내한다.
+
+/** 기존 구독자가 쿠폰을 넣을 수 있는 구독 상태 */
+export const REDEEMABLE_SUB_STATUSES = ['trial', 'active'];
+
+/** 이 쿠폰이 다음 결제부터 깎아 주는 할인이 있는가 */
+export function hasDiscount(coupon: CouponLike | null | undefined): boolean {
+  if (!coupon) return false;
+  return ['percent', 'amount', 'amount_monthly'].includes(coupon.type) && Number(coupon.value) > 0;
+}
+
+export interface ExistingSubLike {
+  status?: string | null;
+  coupon_id?: string | null;
+  coupon_remaining_cycles?: number | null;
+}
+
+export type ExistingRedeemPlan =
+  | { ok: false; problem: string }
+  | {
+      ok: true;
+      /** 결제일·이용 종료일을 미룰 일수 (0 = 미루지 않음) */
+      extendDays: number;
+      /** 구독에 붙일 할인 회차. undefined면 할인을 붙이지 않는다. null = 계속 */
+      discountCycles?: number | null;
+    };
+
+/**
+ * 기존 구독자에게 이 쿠폰을 어떻게 반영할지 정한다.
+ *
+ * 쿠폰 자체의 유효성(만료·한도·1인 1회)은 호출하는 쪽이 먼저 본다.
+ * 여기서는 '구독 중인 사람에게 줄 수 있는 혜택인가'만 판단한다.
+ */
+export function planExistingRedeem(
+  coupon: (CouponLike & { id?: string }) | null | undefined,
+  sub: ExistingSubLike | null | undefined,
+): ExistingRedeemPlan {
+  if (!coupon) return { ok: false, problem: '존재하지 않는 쿠폰 코드입니다.' };
+  if (!sub || !REDEEMABLE_SUB_STATUSES.includes(String(sub.status ?? ''))) {
+    return { ok: false, problem: '이용 중인 구독에만 쿠폰을 추가할 수 있습니다.' };
+  }
+  const extendDays = trialDaysOf(coupon);
+  const discount = hasDiscount(coupon);
+  if (extendDays <= 0 && !discount) {
+    return { ok: false, problem: '이 쿠폰에는 추가할 혜택이 없습니다.' };
+  }
+  if (discount && stillDiscounted(sub)) {
+    return {
+      ok: false,
+      problem: '이미 할인 쿠폰이 적용 중입니다. 지금 할인이 끝난 뒤에 다시 입력해주세요.',
+    };
+  }
+  if (!discount) return { ok: true, extendDays };
+  const cycles = coupon.duration_cycles === null || coupon.duration_cycles === undefined
+    ? null
+    : Math.max(0, Math.floor(coupon.duration_cycles));
+  return { ok: true, extendDays, discountCycles: cycles };
+}

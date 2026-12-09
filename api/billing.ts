@@ -2,7 +2,7 @@ import { readPublicKey } from '../src/lib/extReadSign.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { isOwnReferral, referralNote, referrerIdFromNote } from '../src/lib/referral.js';
-import { applyDiscounts, trialDaysOf, referralRewardAmount, stillDiscounted, LIVE_COUPON_STATUSES } from '../src/lib/coupon.js';
+import { applyDiscounts, trialDaysOf, referralRewardAmount, stillDiscounted, LIVE_COUPON_STATUSES, planExistingRedeem, couponBenefitLabel } from '../src/lib/coupon.js';
 import { parseLimits } from '../src/lib/featureLimits.js';
 import { withVat } from '../src/lib/vat.js';
 import { runCron } from '../src/lib/cronHeartbeat.js';
@@ -21,6 +21,7 @@ const wrapEmail = (heading: string, bodyHtml: string) =>
 //   plans            공개 요금표 (로그인 전 랜딩용)
 //   status           내 구독 상태 + 결제 이력
 //   coupon-validate  쿠폰 코드 검증 (CI 기준 1인 1회)
+//   coupon-redeem    이미 구독 중인 사람의 쿠폰 등록 — 기간 연장 / 다음 결제부터 할인
 //   cancel / resume  기간 만료 해지 예약 / 예약 취소
 //   change-card      카드 변경 (정지 상태면 즉시 재결제 시도)
 //   refund           환불 — 7일 이내 미사용 전액, 그 외 잔여 기간 일할
@@ -644,6 +645,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (action === 'referral') return await getReferralCode(user, res);
     if (action === 'email-pref') return await emailPref(user, req, res);
     if (action === 'coupon-validate') return await couponValidate(user, req, res);
+    if (action === 'coupon-redeem') return await couponRedeem(user, req, res);
     if (action === 'subscribe') return await subscribe(user, req, res);
     if (action === 'cancel') return await cancelSubscription(user, req, res);
     if (action === 'resume') return await resumeSubscription(user, res);
@@ -786,6 +788,137 @@ async function couponValidate(user: any, req: VercelRequest, res: VercelResponse
     firstAmount: trialDays > 0 ? 0 : charged.total,
     discount,
     description,
+  });
+}
+
+/**
+ * 이미 구독 중인 사람이 쿠폰을 넣는다.
+ *
+ * 신규 구독(subscribe)은 결제와 함께 쿠폰을 처리하지만, 구독 중인 사람은
+ * 결제를 새로 하지 않는다. 그래서 쿠폰의 혜택을 이렇게 옮겨 준다.
+ *   무료 일수 → 다음 결제일과 이용 종료일을 그만큼 뒤로 민다
+ *   할인      → 다음 정기결제부터 쿠폰 회차만큼 할인 (chargeSubscription이 읽는다)
+ * 판단은 src/lib/coupon.ts의 planExistingRedeem 한 곳에 둔다.
+ *
+ * dryRun이면 아무것도 바꾸지 않고 무엇이 달라지는지만 돌려준다. 화면은
+ * 이걸 먼저 보여 주고 확인을 받은 뒤 진짜로 부른다.
+ */
+async function couponRedeem(user: any, req: VercelRequest, res: VercelResponse) {
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  if (!code) return res.status(400).json({ error: '쿠폰 코드를 입력해주세요.' });
+  const dryRun = req.body?.dryRun === true;
+
+  const [{ data: coupon }, { data: userRow }, { data: sub }] = await Promise.all([
+    supabase.from('coupons').select('*').eq('code', code).maybeSingle(),
+    supabase.from('users').select('ci, email, name').eq('id', user.userId).maybeSingle(),
+    supabase.from('subscriptions').select('*').eq('user_id', user.userId).maybeSingle(),
+  ]);
+
+  const problem = await checkCoupon(coupon as CouponRow | null, user.userId, userRow?.ci ?? null);
+  if (problem) return res.status(400).json({ error: problem });
+  const c = coupon as CouponRow;
+
+  // 추천 코드는 '처음 구독하는 친구'를 데려온 대가로 추천인에게 보상이 간다.
+  // 이미 구독 중인 사람이 넣으면 새로 데려온 사람이 없는데 보상만 나간다.
+  if (referrerIdFromNote(c.note)) {
+    return res.status(400).json({ error: '추천 코드는 처음 구독할 때만 사용할 수 있습니다.' });
+  }
+
+  const planned = planExistingRedeem(c, sub);
+  if ('problem' in planned) return res.status(400).json({ error: planned.problem });
+
+  const { data: plan } = await supabase.from('plans').select('*').eq('id', sub.plan_id).maybeSingle();
+  if (!plan) return res.status(400).json({ error: '플랜 정보를 찾을 수 없습니다.' });
+
+  const { extendDays } = planned;
+  const attachDiscount = planned.discountCycles !== undefined;
+  const oldNext: string | null = sub.next_billing_at ?? null;
+  const oldEndDate: string | null = sub.current_period_end
+    ? new Date(new Date(sub.current_period_end).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10)
+    : null;
+  const newNext = oldNext && extendDays > 0 ? addDays(oldNext, extendDays) : oldNext;
+  const newEndDate = oldEndDate && extendDays > 0 ? addDays(oldEndDate, extendDays) : oldEndDate;
+
+  // 다음 결제에서 실제로 빠질 금액 — 할인을 붙이면 그 할인으로 계산한다
+  const { amount: nextSupply, discount: nextDiscount } = applyDiscounts(
+    plan.price, attachDiscount ? c : null, planMonths(plan),
+  );
+  const nextCharged = withVat(nextSupply);
+  const intervalLabel = plan.interval === 'year' ? '연' : '월';
+
+  const lines: string[] = [];
+  if (extendDays > 0) {
+    lines.push(`이용 기간이 ${extendDays}일 연장됩니다${newNext ? ` (다음 결제일 ${oldNext} → ${newNext})` : ''}`);
+  }
+  if (attachDiscount) {
+    const cycles = planned.discountCycles;
+    lines.push(
+      `${cycles === null ? '다음 결제부터 계속' : `다음 결제부터 ${cycles}회`} ${couponBenefitLabel({ ...c, trial_days: 0 })} ` +
+      `— ${won(nextCharged.total)}/${intervalLabel} (부가세 포함)`,
+    );
+  }
+  const description = lines.join(' · ');
+
+  if (dryRun) {
+    return res.status(200).json({
+      ok: true, dryRun: true, description,
+      extendDays, nextBillingAt: newNext, currentPeriodEnd: newEndDate,
+      discount: attachDiscount ? nextDiscount : 0,
+      nextAmount: nextCharged.total,
+    });
+  }
+
+  // 사용 기록을 먼저 남겨 자리를 잡는다. unique(coupon_id, user_id / ci)가
+  // 동시에 두 번 누른 요청 중 하나를 막는다 — 기간이 두 번 늘어나면 안 된다.
+  const { error: redeemError } = await supabase.from('coupon_redemptions').insert({
+    coupon_id: c.id,
+    user_id: user.userId,
+    ci: userRow?.ci ?? null,
+    subscription_id: sub.id,
+  });
+  if (redeemError) {
+    if (redeemError.code === '23505') return res.status(409).json({ error: '이미 사용한 쿠폰입니다.' });
+    return res.status(500).json({ error: '쿠폰을 등록하지 못했습니다.' });
+  }
+
+  const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (extendDays > 0) {
+    if (newNext) update.next_billing_at = newNext;
+    if (newEndDate) update.current_period_end = `${newEndDate}T00:00:00+09:00`;
+  }
+  if (attachDiscount) {
+    update.coupon_id = c.id;
+    update.coupon_remaining_cycles = planned.discountCycles;
+  }
+
+  // 읽은 뒤에 결제일·상태가 바뀌었으면(그 사이 크론이 청구했거나 해지·환불)
+  // 옛 값 기준으로 미루면 안 된다. 읽은 값 그대로일 때만 바꾼다.
+  let q = supabase.from('subscriptions').update(update).eq('id', sub.id).eq('status', sub.status);
+  q = oldNext ? q.eq('next_billing_at', oldNext) : q.is('next_billing_at', null);
+  const { data: changed, error: updError } = await q.select('id');
+  if (updError || !changed || changed.length === 0) {
+    // 구독을 못 바꿨으면 쿠폰도 쓰지 않은 것으로 되돌린다
+    await supabase.from('coupon_redemptions').delete().eq('coupon_id', c.id).eq('user_id', user.userId);
+    return res.status(409).json({ error: '구독 정보가 방금 바뀌었습니다. 새로고침 후 다시 시도해주세요.' });
+  }
+
+  await supabase.rpc('increment_coupon_redeemed', { p_coupon_id: c.id })
+    .then(async ({ error }) => {
+      if (error) await supabase.from('coupons').update({ redeemed_count: c.redeemed_count + 1 }).eq('id', c.id);
+    });
+
+  await sendEmail(userRow?.email ?? user.email, `[훈프로] 쿠폰 ${c.code} 적용 완료`, wrapEmail(
+    '쿠폰이 적용됐습니다',
+    `<p>${userRow?.name ?? user.name}님, 쿠폰 <b style="color:#e8ecf5;">${c.code}</b>이 구독에 적용됐습니다.</p>` +
+    `<p>${lines.join('<br>')}</p>` +
+    emailButton('구독 관리 열기')),
+    { userId: user.userId, kind: 'coupon-redeem', ref: c.id });
+
+  return res.status(200).json({
+    ok: true, description, extendDays,
+    nextBillingAt: newNext, currentPeriodEnd: newEndDate,
+    discount: attachDiscount ? nextDiscount : 0,
+    nextAmount: nextCharged.total,
   });
 }
 

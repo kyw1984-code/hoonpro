@@ -135,3 +135,54 @@ test('쿠폰 없이 구독한 사람은 애초에 관계없다', () => {
   assert.equal(stillDiscounted({ coupon_id: null, coupon_remaining_cycles: null, status: 'active' }), false);
   assert.equal(stillDiscounted({ status: 'active' }), false);
 });
+
+// ── 기존 구독자 쿠폰 ─────────────────────────────────────
+import { planExistingRedeem, hasDiscount } from '../src/lib/coupon.ts';
+
+const activeSub = { status: 'active', coupon_id: null, coupon_remaining_cycles: 0 };
+
+test('기존 구독자: 무료 일수 쿠폰은 기간 연장만 한다', () => {
+  const r = planExistingRedeem({ type: 'free_period', value: 30 }, activeSub);
+  assert.deepEqual(r, { ok: true, extendDays: 30 });
+});
+
+test('기존 구독자: 할인 쿠폰은 회차를 그대로 붙인다 (null = 계속)', () => {
+  assert.deepEqual(
+    planExistingRedeem({ type: 'amount_monthly', value: 5000, duration_cycles: 3 }, activeSub),
+    { ok: true, extendDays: 0, discountCycles: 3 },
+  );
+  assert.deepEqual(
+    planExistingRedeem({ type: 'percent', value: 10, duration_cycles: null }, activeSub),
+    { ok: true, extendDays: 0, discountCycles: null },
+  );
+});
+
+test('기존 구독자: 무료 일수 + 할인 쿠폰은 둘 다 반영한다', () => {
+  assert.deepEqual(
+    planExistingRedeem({ type: 'percent', value: 20, trial_days: 14, duration_cycles: 1 }, { status: 'trial' }),
+    { ok: true, extendDays: 14, discountCycles: 1 },
+  );
+});
+
+test('기존 구독자: 할인이 살아 있으면 새 할인 쿠폰은 막는다 — 덮어쓰면 남은 할인이 사라진다', () => {
+  const discounted = { status: 'active', coupon_id: 'old', coupon_remaining_cycles: 2 };
+  const r = planExistingRedeem({ type: 'percent', value: 10, duration_cycles: 1 }, discounted);
+  assert.equal(r.ok, false);
+  // 무료 일수만 주는 쿠폰은 할인 칸을 건드리지 않으므로 받는다
+  assert.deepEqual(planExistingRedeem({ type: 'free_period', value: 7 }, discounted), { ok: true, extendDays: 7 });
+  // 할인 회차를 다 쓴 구독은 새 할인을 받는다
+  const used = { ...discounted, coupon_remaining_cycles: 0 };
+  assert.equal(planExistingRedeem({ type: 'percent', value: 10, duration_cycles: 1 }, used).ok, true);
+});
+
+test('기존 구독자: 결제 실패·정지·해지 상태에서는 쿠폰을 추가하지 않는다', () => {
+  for (const status of ['past_due', 'paused', 'canceled']) {
+    assert.equal(planExistingRedeem({ type: 'free_period', value: 30 }, { status }).ok, false, status);
+  }
+  assert.equal(planExistingRedeem({ type: 'free_period', value: 30 }, null).ok, false);
+});
+
+test('기존 구독자: 혜택이 없는 쿠폰은 받지 않는다', () => {
+  assert.equal(planExistingRedeem({ type: 'percent', value: 0 }, activeSub).ok, false);
+  assert.equal(hasDiscount({ type: 'free_period', value: 30 }), false);
+});

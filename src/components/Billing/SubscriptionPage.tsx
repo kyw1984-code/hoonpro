@@ -6,7 +6,7 @@ import { CreditCard, BadgeCheck, AlertTriangle, Ticket, Loader2, CalendarClock, 
 import { ModalPortal } from '../ModalPortal';
 import { getToken, removeToken } from '../../lib/auth';
 import {
-  fetchBillingStatus, validateCoupon, couponFallbackOf, type CouponFallback, subscribeWithCard, cancelSubscription, resumeSubscription,
+  fetchBillingStatus, validateCoupon, redeemCoupon, type CouponRedeemResult, couponFallbackOf, type CouponFallback, subscribeWithCard, cancelSubscription, resumeSubscription,
   changeCard, requestRefund, startCardRegistration, consumeBillingReturn, tossConfigured,
   type BillingStatus, type CouponPreview,
 } from '../../lib/billing';
@@ -63,6 +63,9 @@ export function SubscriptionPage() {
   const [couponPreview, setCouponPreview] = useState<CouponPreview | null>(null);
   /** 소진된 쿠폰을 넣었을 때 대체 쿠폰을 알리는 팝업 */
   const [couponFallback, setCouponFallback] = useState<CouponFallback | null>(null);
+  /** 구독 중인 사람의 쿠폰 추가 — 코드와, 적용 전 미리보기 */
+  const [addCode, setAddCode] = useState('');
+  const [addPreview, setAddPreview] = useState<CouponRedeemResult | null>(null);
   // 연간 결제를 기본 선택으로 유도.
   // 랜딩 요금표에서 고르고 가입한 경우 그 선택을 이어받는다.
   const [selectedPlanId, setSelectedPlanId] = useState(() => {
@@ -251,6 +254,33 @@ export function SubscriptionPage() {
       setMessage({ text: e?.message ?? '카드 변경을 시작하지 못했습니다.', type: 'error' });
       setBusy(false);
     }
+  };
+
+  // 구독 중 쿠폰 추가 — 먼저 무엇이 달라지는지 보여 주고, 한 번 더 눌러야 적용한다
+  const handleAddCouponPreview = async () => {
+    const code = addCode.trim();
+    if (!code) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      setAddPreview(await redeemCoupon(code, true));
+    } catch (e: any) {
+      setAddPreview(null);
+      setMessage({ text: e?.message ?? '쿠폰 확인에 실패했습니다.', type: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddCouponApply = async () => {
+    const code = addCode.trim();
+    if (!code || !addPreview) return;
+    await act(async () => {
+      const r = await redeemCoupon(code);
+      setAddCode('');
+      setAddPreview(null);
+      return r;
+    }, `쿠폰이 적용됐습니다. ${addPreview.description}`);
   };
 
   const act = async (fn: () => Promise<any>, done: string) => {
@@ -568,6 +598,51 @@ export function SubscriptionPage() {
                 환불 요청
               </button>
             </div>
+
+            {/* 쿠폰 추가 — 구독 중에도 무료 일수는 기간 연장으로, 할인은 다음 결제부터 반영된다 */}
+            {(sub!.status === 'active' || sub!.status === 'trial') && (
+              <div className="mt-5 rounded-card border border-line bg-paper-2 p-4">
+                <p className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+                  <Ticket className="h-4 w-4 text-accent" /> 쿠폰 추가
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={addCode}
+                    onChange={e => { setAddCode(e.target.value.toUpperCase()); setAddPreview(null); }}
+                    onKeyDown={e => e.key === 'Enter' && (addPreview ? handleAddCouponApply() : handleAddCouponPreview())}
+                    placeholder="쿠폰 코드"
+                    className="min-w-0 flex-1 rounded-control border border-line bg-paper px-3 py-2 text-[13px] uppercase outline-none transition-colors placeholder:normal-case placeholder:text-ink-3 focus:border-accent"
+                  />
+                  {addPreview ? (
+                    <button
+                      onClick={handleAddCouponApply}
+                      disabled={busy}
+                      className="shrink-0 rounded-control bg-ink px-4 py-2 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
+                    >
+                      적용하기
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handleAddCouponPreview}
+                      disabled={busy || !addCode.trim()}
+                      className="shrink-0 rounded-control border border-line px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-paper disabled:opacity-40"
+                    >
+                      확인
+                    </button>
+                  )}
+                </div>
+                {addPreview ? (
+                  <p className="mt-2 flex items-start gap-1.5 text-[12.5px] font-medium text-positive">
+                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0" /> {addPreview.description}
+                  </p>
+                ) : (
+                  <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
+                    무료 기간 쿠폰은 이용 기간이 그만큼 늘어나고, 할인 쿠폰은 다음 결제부터 적용됩니다.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* 두 버튼의 차이를 누르기 전에 알려준다. 확인창은 이미 누른 뒤다 */}
             <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
