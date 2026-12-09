@@ -2001,7 +2001,8 @@ async function adminCouponDelete(req: VercelRequest, res: VercelResponse) {
 
 /**
  * 쿠폰 적용 내역 — 누가 언제 어떤 쿠폰을 써서 무엇을 받았는지.
- * couponId를 주면 그 쿠폰만, 없으면 최근 것부터 200건.
+ * couponId를 주면 그 쿠폰만, kind(subscribe | existing)를 주면 그 구분만.
+ * 최근 것부터 200건.
  */
 async function adminCouponRedemptions(req: VercelRequest, res: VercelResponse) {
   const couponId = String(req.body?.couponId || '').trim();
@@ -2011,6 +2012,9 @@ async function adminCouponRedemptions(req: VercelRequest, res: VercelResponse) {
     .order('created_at', { ascending: false })
     .limit(200);
   if (couponId) q = q.eq('coupon_id', couponId);
+  // 구분으로 좁힌다 — 특히 '구독 중 추가'만 모아 보는 용도
+  const kind = String(req.body?.kind || '');
+  if (kind === 'subscribe' || kind === 'existing') q = q.eq('kind', kind);
   const { data, error } = await q;
   if (error) return res.status(500).json({ error: '쿠폰 적용 내역을 불러오지 못했습니다.' });
   return res.status(200).json({

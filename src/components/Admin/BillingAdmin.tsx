@@ -159,6 +159,8 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   const [redemptions, setRedemptions] = useState<RedemptionRow[] | null>(null);
   /** 적용 내역을 이 쿠폰으로만 좁힌다 ('' = 전체) */
   const [redemptionCoupon, setRedemptionCoupon] = useState('');
+  /** 적용 내역 구분 필터 ('' = 전체, existing = 구독 중 추가만) */
+  const [redemptionKind, setRedemptionKind] = useState<'' | 'subscribe' | 'existing'>('');
   const [enforced, setEnforced] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -207,16 +209,19 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   useEffect(() => { reload(); }, []);
 
   // 쿠폰 적용 내역 — 쿠폰을 고르면 그 쿠폰만 서버에서 다시 받는다
-  const loadRedemptions = async (couponId: string) => {
+  const loadRedemptions = async (couponId: string, kind: string) => {
     try {
-      const data = await callBilling('admin-coupon-redemptions', couponId ? { couponId } : {});
+      const data = await callBilling('admin-coupon-redemptions', {
+        ...(couponId ? { couponId } : {}),
+        ...(kind ? { kind } : {}),
+      });
       setRedemptions(data.redemptions ?? []);
     } catch (e: any) {
       setRedemptions([]);
       showToast(e?.message ?? '쿠폰 적용 내역을 불러오지 못했습니다.');
     }
   };
-  useEffect(() => { loadRedemptions(redemptionCoupon); }, [redemptionCoupon]);
+  useEffect(() => { loadRedemptions(redemptionCoupon, redemptionKind); }, [redemptionCoupon, redemptionKind]);
 
   // 운영자가 만든 프로모션 쿠폰과, 회원마다 자동으로 생기는 개인 추천 코드를
   // 가른다. 둘은 성격이 다르다 — 앞의 것은 관리 대상이고, 뒤의 것은 회원 수만큼
@@ -812,7 +817,21 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
             <h4 className="text-[15px] font-semibold text-ink">
               쿠폰 적용 내역{redemptions ? ` (${redemptions.length}${redemptions.length >= 200 ? '+' : ''})` : ''}
             </h4>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* 구분 필터 — '구독 중 추가'만 따로 모아 볼 수 있다 */}
+              <div className="flex rounded-control border border-line bg-paper-2 p-0.5">
+                {([['', '전체'], ['subscribe', '신규 구독'], ['existing', '구독 중 추가']] as const).map(([v, label]) => (
+                  <button
+                    key={v || 'all'}
+                    onClick={() => setRedemptionKind(v)}
+                    className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                      redemptionKind === v ? 'bg-ink text-paper' : 'text-ink-2 hover:text-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
               <select
                 value={redemptionCoupon}
                 onChange={e => setRedemptionCoupon(e.target.value)}
@@ -824,7 +843,7 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
                 ))}
               </select>
               <button
-                onClick={() => loadRedemptions(redemptionCoupon)}
+                onClick={() => loadRedemptions(redemptionCoupon, redemptionKind)}
                 className="rounded-control border border-line p-1.5 text-ink-3 transition-colors hover:text-ink"
                 aria-label="쿠폰 적용 내역 새로고침"
               >
@@ -839,7 +858,9 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
             </p>
           ) : redemptions.length === 0 ? (
             <p className="rounded-card border border-line bg-paper px-4 py-6 text-center text-[13px] text-ink-3">
-              아직 적용된 쿠폰이 없습니다.
+              {redemptionKind === 'existing' ? '구독 중에 추가된 쿠폰이 없습니다.'
+                : redemptionKind === 'subscribe' ? '신규 구독 때 쓴 쿠폰이 없습니다.'
+                : '아직 적용된 쿠폰이 없습니다.'}
             </p>
           ) : (
             <div className="overflow-hidden rounded-card border border-line bg-paper">
