@@ -42,6 +42,27 @@ interface CouponRow {
   inUse?: number;
 }
 
+/** 쿠폰 적용 내역 한 줄 */
+interface RedemptionRow {
+  id: string;
+  createdAt: string;
+  /** subscribe = 신규 구독 때 사용, existing = 구독 중에 추가. null = 기록 칸이 생기기 전 */
+  kind: 'subscribe' | 'existing' | null;
+  /** 실제로 반영된 내용 한 줄 */
+  detail: string | null;
+  user: { name: string; email: string } | null;
+  coupon: { code: string; type: string; value: number; trial_days?: number | null; duration_cycles: number | null } | null;
+}
+
+const REDEMPTION_KIND: Record<string, { text: string; cls: string }> = {
+  subscribe: { text: '신규 구독', cls: 'bg-paper-2 text-ink-2' },
+  existing: { text: '구독 중 추가', cls: 'bg-positive-soft text-positive' },
+};
+
+/** 한국 시각으로 'YYYY-MM-DD HH:mm' */
+const kstDateTime = (iso: string) =>
+  new Date(new Date(iso).getTime() + 9 * 3600_000).toISOString().slice(0, 16).replace('T', ' ');
+
 /**
  * 자주 쓰는 기간. 날짜 두 칸을 직접 채우는 건 매번 번거롭다.
  * 오늘을 KST로 잡는다 — 서버가 한국 시각 경계로 거르기 때문이다.
@@ -135,6 +156,9 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   const [payments, setPayments] = useState<any[] | null>(null);
   const [payTotals, setPayTotals] = useState<any>(null);
   const [coupons, setCoupons] = useState<CouponRow[]>([]);
+  const [redemptions, setRedemptions] = useState<RedemptionRow[] | null>(null);
+  /** 적용 내역을 이 쿠폰으로만 좁힌다 ('' = 전체) */
+  const [redemptionCoupon, setRedemptionCoupon] = useState('');
   const [enforced, setEnforced] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -181,6 +205,18 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   };
 
   useEffect(() => { reload(); }, []);
+
+  // 쿠폰 적용 내역 — 쿠폰을 고르면 그 쿠폰만 서버에서 다시 받는다
+  const loadRedemptions = async (couponId: string) => {
+    try {
+      const data = await callBilling('admin-coupon-redemptions', couponId ? { couponId } : {});
+      setRedemptions(data.redemptions ?? []);
+    } catch (e: any) {
+      setRedemptions([]);
+      showToast(e?.message ?? '쿠폰 적용 내역을 불러오지 못했습니다.');
+    }
+  };
+  useEffect(() => { loadRedemptions(redemptionCoupon); }, [redemptionCoupon]);
 
   // 운영자가 만든 프로모션 쿠폰과, 회원마다 자동으로 생기는 개인 추천 코드를
   // 가른다. 둘은 성격이 다르다 — 앞의 것은 관리 대상이고, 뒤의 것은 회원 수만큼
@@ -769,6 +805,87 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
           한 명당 하나씩 자동으로 생기고, 그 친구의 첫 결제 10%를 할인합니다. 회원 수만큼 늘어나는 것이 정상이라
           위 목록에서는 접어 두었습니다 — 지우지 마세요. 지우면 그 회원의 추천 링크가 끊깁니다.
         </p>
+
+        {/* 쿠폰 적용 내역 — 누가 언제 어떤 쿠폰으로 무엇을 받았는지 */}
+        <div className="mt-6">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[15px] font-semibold text-ink">
+              쿠폰 적용 내역{redemptions ? ` (${redemptions.length}${redemptions.length >= 200 ? '+' : ''})` : ''}
+            </h4>
+            <div className="flex items-center gap-2">
+              <select
+                value={redemptionCoupon}
+                onChange={e => setRedemptionCoupon(e.target.value)}
+                className="rounded-control border border-line bg-paper-2 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent"
+              >
+                <option value="">전체 쿠폰</option>
+                {coupons.map(c => (
+                  <option key={c.id} value={c.id}>{c.code}</option>
+                ))}
+              </select>
+              <button
+                onClick={() => loadRedemptions(redemptionCoupon)}
+                className="rounded-control border border-line p-1.5 text-ink-3 transition-colors hover:text-ink"
+                aria-label="쿠폰 적용 내역 새로고침"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {redemptions === null ? (
+            <p className="flex items-center justify-center gap-2 rounded-card border border-line bg-paper px-4 py-6 text-[13px] text-ink-3">
+              <Loader2 className="h-4 w-4 animate-spin" /> 불러오는 중...
+            </p>
+          ) : redemptions.length === 0 ? (
+            <p className="rounded-card border border-line bg-paper px-4 py-6 text-center text-[13px] text-ink-3">
+              아직 적용된 쿠폰이 없습니다.
+            </p>
+          ) : (
+            <div className="overflow-hidden rounded-card border border-line bg-paper">
+              <div className="max-h-[420px] overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 border-b border-line bg-paper-2">
+                    <tr>
+                      {['일시', '회원', '쿠폰', '구분', '적용 내용'].map(h => (
+                        <th key={h} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-2">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {redemptions.map(r => {
+                      const kind = r.kind ? REDEMPTION_KIND[r.kind] : null;
+                      return (
+                        <tr key={r.id} className="transition-colors hover:bg-paper-2">
+                          <td className="whitespace-nowrap px-4 py-3 text-[12.5px] tabular-nums text-ink-2">{kstDateTime(r.createdAt)}</td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <p className="text-ink">{r.user?.name ?? '(탈퇴 회원)'}</p>
+                            {r.user?.email && <p className="text-[11.5px] text-ink-3">{r.user.email}</p>}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <p className="font-mono text-[12.5px] font-semibold text-ink">{r.coupon?.code ?? '(삭제된 쿠폰)'}</p>
+                            {r.coupon && <p className="text-[11.5px] text-ink-3">{couponBenefitLabel(r.coupon)}</p>}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            {kind
+                              ? <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${kind.cls}`}>{kind.text}</span>
+                              : <span className="text-[12px] text-ink-3">-</span>}
+                          </td>
+                          <td className="min-w-[220px] px-4 py-3 text-[12.5px] text-ink-2">{r.detail ?? '-'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
+            <b>신규 구독</b>은 처음 구독할 때 넣은 쿠폰(첫 결제 할인·무료로 시작),
+            <b className="ml-1">구독 중 추가</b>는 이미 구독 중인 분이 [구독 관리]에서 넣은 쿠폰(기간 연장·다음 결제부터 할인)입니다.
+            이 기능이 생기기 전 기록은 구분·적용 내용이 비어 있습니다.
+          </p>
+        </div>
       </div>
 
       {/* 구독 현황 */}
