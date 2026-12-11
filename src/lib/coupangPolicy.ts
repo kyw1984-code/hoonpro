@@ -10,7 +10,7 @@
  * 이미 받아 둔 결과는 계속 보여 준다. 쿠팡 OPEN API(정산·주문·재고)와 회원이 직접 내려받은 파일은 그대로 쓴다.
  * 쿠팡의 승인을 받거나 방식을 바꾼 뒤에만 false로 되돌린다.
  */
-export const COUPANG_AUTO_PAUSED = false;
+export const COUPANG_AUTO_PAUSED = true;
 
 export const COUPANG_PAUSED_MESSAGE =
   '쿠팡이 12월 4일부터 자동화된 수단으로 쿠팡에 접근하는 것을 금지했습니다. 회원님의 쿠팡 계정을 보호하기 위해 이 기능을 잠시 멈췄습니다. 이미 분석해 둔 결과는 그대로 볼 수 있고, 새 방식으로 곧 다시 열겠습니다. 자세한 내용은 공지사항을 확인해 주세요.';
