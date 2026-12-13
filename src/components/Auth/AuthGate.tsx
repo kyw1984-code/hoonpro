@@ -9,6 +9,7 @@ import { setToken } from '../../lib/auth';
 import { withVat } from '../../lib/vat';
 import { certificationAvailable, requestCertification } from '../../lib/certification';
 import { loadCachedCompany, fetchCompanyInfo, type CompanyInfo } from '../../lib/company';
+import { loadCachedFooterLinks, isYoutubeLink, type FooterLink } from '../../lib/footerLinks';
 
 interface Props {
   onSuccess: () => void;
@@ -175,8 +176,12 @@ export function AuthGate({ onSuccess }: Props) {
 
   // 사업자 정보 (전자상거래법 표기용) — 캐시된 값 먼저, 서버 응답으로 갱신
   const [company, setCompany] = useState<CompanyInfo>(loadCachedCompany);
+  // 바로가기 링크 — 저장된 값이 없으면 기본값(유튜브·훈프로 홈페이지)
+  const [footerLinks, setFooterLinks] = useState<FooterLink[]>(loadCachedFooterLinks);
   useEffect(() => {
-    fetchCompanyInfo().then(setCompany).catch(() => { /* 기본값 유지 */ });
+    fetchCompanyInfo()
+      .then((c) => { setCompany(c); setFooterLinks(loadCachedFooterLinks()); })
+      .catch(() => { /* 기본값 유지 */ });
   }, []);
 
   const handleSendCode = async () => {
@@ -1580,26 +1585,21 @@ export function AuthGate({ onSuccess }: Props) {
               <span className="mx-1">유튜브 구독 및 훈프로 홈페이지 가입 부탁드려요!</span>
             </p>
             <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-              <a
-                href="https://www.youtube.com/@saupsin89"
-                target="_blank"
-                rel="noreferrer"
-                className="hp-chip inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-4 text-[12.5px] font-medium transition-all"
-                style={{ background: 'rgba(255,255,255,.055)', borderColor: '#31406b', color: '#f5f8ff' }}
-              >
-                <Youtube className="h-3.5 w-3.5" style={{ color: '#ff5b5b' }} />
-                유튜브
-              </a>
-              <a
-                href="https://hoonpro.liveklass.com/"
-                target="_blank"
-                rel="noreferrer"
-                className="hp-chip inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-4 text-[12.5px] font-medium transition-all"
-                style={{ background: 'rgba(255,255,255,.055)', borderColor: '#31406b', color: '#f5f8ff' }}
-              >
-                <ExternalLink className="h-3.5 w-3.5" style={{ color: '#7cf5ff' }} />
-                훈프로 홈페이지
-              </a>
+              {footerLinks.map((link) => (
+                <a
+                  key={link.url}
+                  href={link.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hp-chip inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-4 text-[12.5px] font-medium transition-all"
+                  style={{ background: 'rgba(255,255,255,.055)', borderColor: '#31406b', color: '#f5f8ff' }}
+                >
+                  {isYoutubeLink(link.url)
+                    ? <Youtube className="h-3.5 w-3.5" style={{ color: '#ff5b5b' }} />
+                    : <ExternalLink className="h-3.5 w-3.5" style={{ color: '#7cf5ff' }} />}
+                  {link.label}
+                </a>
+              ))}
             </div>
           </div>
 

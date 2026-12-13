@@ -5,6 +5,11 @@ import { createClient } from '@supabase/supabase-js';
 import jwt from 'jsonwebtoken';
 // ESM이라 상대 경로 import에는 확장자가 필요하다. 빠지면 함수가 통째로 죽는다.
 import { clearFeatureGateCache } from '../lib/feature-gate.js';
+import { parseFooterLinks, validateFooterLinks } from '../src/lib/footerLinks.js';
+import { toNodeHandler } from '../lib/mainplace/connector/adapters/vercel.js';
+import { createMainplaceConnector, SiteValidationError } from '../lib/mainplace/manifest.js';
+import type { MainplaceSources } from '../lib/mainplace/manifest.js';
+import { adminRevenue, adminStats } from './billing.js';
 
 // 관리자 통합 엔드포인트 — Vercel 함수 개수 제한 대응으로 4개 함수를 action으로 통합
 //   action=users        (GET)      회원 목록 + 오늘 사용량
@@ -13,6 +18,7 @@ import { clearFeatureGateCache } from '../lib/feature-gate.js';
 //   action=config       (GET/POST) 이미지 모델/품질 설정
 //   action=costs        (GET/POST) 원가 현황 / 고정비 저장
 //   action=limits       (GET/POST) 기능별 일일 한도 조회·저장
+//   action=mainplace    (GET/POST) Mainplace 허브 연결부 — /api/mainplace가 여기로 온다 (vercel.json rewrites)
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -225,7 +231,92 @@ async function handleErrorResolve(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({ ok: true });
 }
 
+// ─── Mainplace 허브 연결부 ─────────────────────────────────
+//
+// 허브(Mainplace)가 이 사이트의 상태·지표를 읽고 공통 값(사업자 정보, 바닥글
+// 링크)을 보내는 창구. 함수 개수 한도 때문에 파일을 따로 두지 않고
+// /api/mainplace → /api/admin?action=mainplace 로 돌린다 (vercel.json rewrites).
+//
+// 무엇을 내보내고 받을지는 lib/mainplace/manifest.ts가 정한다. 여기서는 관리자
+// 화면이 쓰는 핸들러를 그대로 불러 응답만 가로챈다 — 같은 숫자를 두 군데서
+// 따로 계산하면 언젠가 어긋난다.
+
+/** 관리자 핸들러를 res 없이 부르고, 보내려던 JSON을 돌려받는다 */
+async function captureJson<T = any>(run: (res: VercelResponse) => Promise<unknown>): Promise<T> {
+  let status = 200;
+  let body: any = null;
+  const res: any = {
+    status(code: number) { status = code; return res; },
+    json(payload: unknown) { body = payload; return res; },
+    setHeader() { return res; },
+    end() { return res; },
+  };
+  await run(res as VercelResponse);
+  const message = String(body?.error ?? `status ${status}`);
+  if (status === 400) throw new SiteValidationError(message);
+  if (status >= 400) throw new Error(message);
+  return body as T;
+}
+
+const internalReq = (over: { method?: string; query?: Record<string, string>; body?: unknown } = {}): VercelRequest =>
+  ({ method: 'GET', query: {}, headers: {}, body: undefined, ...over }) as unknown as VercelRequest;
+
+const mainplaceSources: MainplaceSources = {
+  dbPing: async () => {
+    const { error } = await supabase.from('app_config').select('key').limit(1);
+    if (error) throw new Error(error.message);
+  },
+  cronHealth: async () => (await captureJson((res) => handleCronHealth(res))).jobs,
+  openErrorCount: async () => (await captureJson((res) => handleErrors(internalReq(), res))).openCount,
+  emailFailed30: async () => (await captureJson((res) => handleEmailLog(internalReq(), res))).failed30,
+  billingStats: () => captureJson((res) => adminStats(res)),
+  billingRevenue: () => captureJson((res) => adminRevenue(res)),
+  aiUsage: async (period) => (await captureJson((res) => handleStats(internalReq({ query: { period } }), res))).totals,
+  // 회원 목록은 이 함수 밖으로 나가지 않는다. 세기만 한다.
+  memberCounts: async () => {
+    const { users } = await captureJson<{ users: { status: string }[] }>((res) => handleUsers(internalReq(), res));
+    return { total: users.length, pending: users.filter((u) => u.status === 'pending').length };
+  },
+  getConfigValue: async (key) => {
+    const { data, error } = await supabase.from('app_config').select('value').eq('key', key).maybeSingle();
+    if (error) throw new Error(error.message);
+    return data?.value ?? null;
+  },
+  setConfigValue: async (key, value) => {
+    const { error } = await supabase
+      .from('app_config')
+      .upsert([{ key, value, updated_at: new Date().toISOString() }], { onConflict: 'key' });
+    if (error) throw new Error(error.message);
+  },
+  // 저장은 관리자 화면과 같은 경로를 탄다 — 검사(길이·형식)도 같은 것이 걸린다
+  saveCompany: async (company) => {
+    await captureJson((res) => handleConfig(internalReq({ method: 'POST', body: { company } }), res, true));
+  },
+  saveFooterLinks: async (footerLinks) => {
+    await captureJson((res) => handleConfig(internalReq({ method: 'POST', body: { footerLinks } }), res, true));
+  },
+  // 허브가 요청한 변경을 남긴다. 표가 아직 없으면(supabase-schema.sql 미적용) 로그로라도 남긴다.
+  audit: async (entry) => {
+    try {
+      const { error } = await supabase.from('mainplace_audit').insert({
+        actor: entry.actor, op: entry.op, target: entry.target,
+        change_id: entry.changeId, version: entry.version,
+        before: entry.before ?? null, after: entry.after ?? null,
+      });
+      if (error) throw new Error(error.message);
+    } catch (e: any) {
+      console.warn('[mainplace-audit]', JSON.stringify({ ...entry, at: new Date().toISOString(), saveError: String(e?.message ?? e) }));
+    }
+  },
+};
+
+const mainplaceHandler = toNodeHandler(createMainplaceConnector(mainplaceSources));
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // 허브 연결부는 로그인 토큰이 아니라 허브 서명으로 인증한다. 관리자 검사보다 먼저 넘긴다.
+  // 환경변수(MAINPLACE_SITE_ID, MAINPLACE_PUBLIC_KEY)가 없으면 POST는 전부 503으로 거절된다.
+  if (String(req.query.action || '') === 'mainplace') return await mainplaceHandler(req, res);
+
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -550,7 +641,7 @@ async function handleConfig(req: VercelRequest, res: VercelResponse, isAdmin: bo
     const { data, error } = await supabase
       .from('app_config')
       .select('key, value')
-      .in('key', ['image_model', 'image_quality', 'ai_integrated_text_enabled', 'tab_order', 'hidden_tabs', 'company_info', 'feature_limits']);
+      .in('key', ['image_model', 'image_quality', 'ai_integrated_text_enabled', 'tab_order', 'hidden_tabs', 'company_info', 'feature_limits', 'footer_links']);
 
     if (error) {
       if (isMissingTable(error)) {
@@ -577,6 +668,8 @@ async function handleConfig(req: VercelRequest, res: VercelResponse, isAdmin: bo
 
     // 사업자 정보는 법적으로 공개 표기 의무가 있는 값이라 비관리자(푸터·약관 페이지)에도 공개
     const company = parseCompany(map.company_info);
+    // 바닥글 바로가기 링크 — 저장된 값이 없으면 null (화면이 기본 링크를 쓴다)
+    const footerLinks = parseFooterLinks(map.footer_links);
 
     /**
      * 썸네일·상세페이지 제작을 지금 쓸 수 있는가.
@@ -590,10 +683,11 @@ async function handleConfig(req: VercelRequest, res: VercelResponse, isAdmin: bo
      */
     const imageEnabled = parseLimits(map.feature_limits).image !== 0;
 
-    if (!isAdmin) return res.status(200).json({ tabOrder, hiddenTabs, company, imageEnabled });
+    if (!isAdmin) return res.status(200).json({ tabOrder, hiddenTabs, company, footerLinks, imageEnabled });
 
     return res.status(200).json({
       company,
+      footerLinks,
       imageModel: ALLOWED_MODELS.includes(map.image_model) ? map.image_model : DEFAULTS.imageModel,
       imageQuality: ALLOWED_QUALITY.includes(map.image_quality) ? map.image_quality : DEFAULTS.imageQuality,
       aiIntegratedTextEnabled: map.ai_integrated_text_enabled === 'true',
@@ -608,7 +702,7 @@ async function handleConfig(req: VercelRequest, res: VercelResponse, isAdmin: bo
 
   // 설정 변경 — 이미지 설정과 탭 순서를 각각 부분 저장할 수 있다
   if (req.method === 'POST') {
-    const { imageModel, imageQuality, aiIntegratedTextEnabled, tabOrder, hiddenTabs, company } = req.body ?? {};
+    const { imageModel, imageQuality, aiIntegratedTextEnabled, tabOrder, hiddenTabs, company, footerLinks } = req.body ?? {};
     const now = new Date().toISOString();
     const rows: { key: string; value: string; updated_at: string }[] = [];
 
@@ -661,6 +755,13 @@ async function handleConfig(req: VercelRequest, res: VercelResponse, isAdmin: bo
         merged[k] = company[k].trim();
       }
       rows.push({ key: 'company_info', value: JSON.stringify(merged), updated_at: now });
+    }
+
+    // 바닥글 바로가기 링크 (Mainplace 허브의 공통 값 footer_links가 이 경로로 저장된다)
+    if (footerLinks !== undefined) {
+      const checked = validateFooterLinks(footerLinks);
+      if ('error' in checked) return res.status(400).json({ error: checked.error });
+      rows.push({ key: 'footer_links', value: JSON.stringify(checked.links), updated_at: now });
     }
 
     if (rows.length === 0) return res.status(400).json({ error: '변경할 설정이 없습니다.' });

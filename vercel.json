@@ -1,6 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "ignoreCommand": "if [ \"$VERCEL_ENV\" = \"production\" ] || [ \"$VERCEL_GIT_COMMIT_REF\" = \"main\" ] || [ \"$VERCEL_GIT_COMMIT_REF\" = \"claude/hoonpro-monetization-plan-cg3hb9\" ]; then exit 1; fi; exit 0",
+  "rewrites": [
+    {
+      "source": "/api/mainplace",
+      "destination": "/api/admin?action=mainplace"
+    }
+  ],
   "crons": [
     {
       "path": "/api/sourcing?type=cron",
