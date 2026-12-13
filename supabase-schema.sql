@@ -1609,3 +1609,29 @@ create table if not exists coupang_listings (
 create index if not exists idx_cpl_user on coupang_listings(user_id, created_at desc);
 alter table coupang_listings enable row level security;
 revoke all on coupang_listings from anon, authenticated;
+
+-- ─────────────────────────────────────────────────────────────
+-- Mainplace 허브가 요청한 변경 기록 (감사)
+-- ─────────────────────────────────────────────────────────────
+-- ⚠️ 아직 운영 DB에 적용하지 않았다. 운영자가 직접 실행해야 한다.
+--
+-- 허브(Mainplace)가 /api/mainplace로 공통 값(사업자 정보, 바닥글 링크)을 보내면
+-- 누가·언제·무엇을·어떻게 바꿨는지 여기에 한 줄씩 남는다. 행위자는
+-- `mainplace:<운영자 이메일>`(예약 작업은 `mainplace:system`)이다.
+--
+-- 이 표가 없어도 연결부는 동작한다 — 그때는 같은 내용이 서버 로그에
+-- `[mainplace-audit]`로만 남는다. 허브에서 값을 보내기 전에 만들어 두는 것이 좋다.
+create table if not exists mainplace_audit (
+  id uuid primary key default gen_random_uuid(),
+  at timestamptz not null default now(),
+  actor text not null,                    -- mainplace:<운영자 이메일>
+  op text not null,                       -- shared.apply
+  target text not null,                   -- business_info / footer_links
+  change_id text,                         -- 허브의 변경 id
+  version int,                            -- 허브가 보낸 값의 버전
+  before jsonb,
+  after jsonb
+);
+create index if not exists idx_mainplace_audit_at on mainplace_audit(at desc);
+alter table mainplace_audit enable row level security;
+revoke all on mainplace_audit from anon, authenticated;

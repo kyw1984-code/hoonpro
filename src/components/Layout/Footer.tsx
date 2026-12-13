@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Youtube, ExternalLink } from 'lucide-react';
 import { loadCachedCompany, fetchCompanyInfo, type CompanyInfo } from '../../lib/company';
+import { loadCachedFooterLinks, isYoutubeLink, type FooterLink } from '../../lib/footerLinks';
 
 /**
  * 다크 테크 톤 푸터.
@@ -9,9 +10,13 @@ import { loadCachedCompany, fetchCompanyInfo, type CompanyInfo } from '../../lib
  */
 export const Footer: React.FC = () => {
   const [company, setCompany] = useState<CompanyInfo>(loadCachedCompany);
+  // 바로가기 링크 — 저장된 값이 없으면 기본값(유튜브·훈프로 홈페이지)
+  const [links, setLinks] = useState<FooterLink[]>(loadCachedFooterLinks);
 
   useEffect(() => {
-    fetchCompanyInfo().then(setCompany).catch(() => { /* 기본값 유지 */ });
+    fetchCompanyInfo()
+      .then((c) => { setCompany(c); setLinks(loadCachedFooterLinks()); })
+      .catch(() => { /* 기본값 유지 */ });
   }, []);
 
   return (
@@ -27,24 +32,20 @@ export const Footer: React.FC = () => {
             <span className="ml-1">유튜브 구독 및 훈프로 홈페이지 가입 부탁드려요!</span>
           </p>
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-            <a
-              href="https://www.youtube.com/@saupsin89"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-4 text-[12.5px] font-medium text-ink transition-all hover:border-accent/40 hover:bg-accent/5 hover:-translate-y-0.5"
-            >
-              <Youtube className="h-3.5 w-3.5" style={{ color: '#ff5b5b' }} />
-              유튜브
-            </a>
-            <a
-              href="https://hoonpro.liveklass.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-4 text-[12.5px] font-medium text-ink transition-all hover:border-accent/40 hover:bg-accent/5 hover:-translate-y-0.5"
-            >
-              <ExternalLink className="h-3.5 w-3.5 text-accent" />
-              훈프로 홈페이지
-            </a>
+            {links.map((link) => (
+              <a
+                key={link.url}
+                href={link.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-4 text-[12.5px] font-medium text-ink transition-all hover:border-accent/40 hover:bg-accent/5 hover:-translate-y-0.5"
+              >
+                {isYoutubeLink(link.url)
+                  ? <Youtube className="h-3.5 w-3.5" style={{ color: '#ff5b5b' }} />
+                  : <ExternalLink className="h-3.5 w-3.5 text-accent" />}
+                {link.label}
+              </a>
+            ))}
           </div>
         </div>
 

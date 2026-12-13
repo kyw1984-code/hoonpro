@@ -2,6 +2,8 @@
 // 관리자 패널 [사업자 정보] 탭에서 입력하면 app_config(company_info)에 저장되고,
 // 아래 기본값은 아직 입력되지 않은 항목의 자리표시자로만 쓰인다.
 
+import { cacheFooterLinks } from './footerLinks';
+
 export interface CompanyInfo {
   name: string;            // 상호
   ceo: string;             // 대표자명
@@ -67,5 +69,7 @@ export async function fetchCompanyInfo(): Promise<CompanyInfo> {
   const data = await res.json();
   const merged = mergeCompany(data?.company);
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(data?.company ?? {})); } catch { /* 캐시 실패 무시 */ }
+  // 같은 응답에 바닥글 링크도 들어 있다. 푸터가 이 호출 뒤에 캐시에서 읽는다.
+  cacheFooterLinks(data?.footerLinks);
   return merged;
 }

@@ -1728,7 +1728,8 @@ async function getReferralCode(user: { userId: string }, res: VercelResponse) {
 // ── 매출 집계 ──────────────────────────────────────────────
 // 순매출 = 결제액 − 환불액. 환불은 결제가 일어난 달이 아니라
 // 환불이 일어난 달에서 빼야 그 달의 실제 입금액과 맞는다.
-async function adminRevenue(res: VercelResponse) {
+// export — Mainplace 연결부(api/admin.ts action=mainplace)가 같은 집계를 그대로 쓴다
+export async function adminRevenue(res: VercelResponse) {
   const MONTHS = 12;
   const from = new Date();
   from.setUTCMonth(from.getUTCMonth() - (MONTHS - 1), 1);
@@ -1865,7 +1866,8 @@ async function adminRevenue(res: VercelResponse) {
   });
 }
 
-async function adminStats(res: VercelResponse) {
+// export — Mainplace 연결부(api/admin.ts action=mainplace)가 같은 집계를 그대로 쓴다
+export async function adminStats(res: VercelResponse) {
   const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString();
   const [{ data: subs }, { data: planRows }, { data: pays }] = await Promise.all([
     supabase.from('subscriptions').select('status, plan_id, canceled_at, updated_at'),
