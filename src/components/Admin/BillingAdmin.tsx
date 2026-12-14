@@ -246,6 +246,32 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   };
   useEffect(() => { loadGrants(); }, []);
 
+  // 이용권 삭제 — 늘어난 기간을 되돌리고 기록을 지운다. 되돌릴 수 없으면 기록만 지울지 한 번 더 묻는다
+  const deleteGrant = async (g: FreeGrantRow) => {
+    const who = g.user?.name ?? g.user?.email ?? '회원';
+    const undo = g.mode === 'create'
+      ? '무료로 열어 준 구독이 지금 바로 끝납니다.'
+      : `이용 종료일이 ${g.afterEnd} → ${g.beforeEnd ?? '연장 전 날짜'}로 되돌아갑니다.`;
+    if (!window.confirm(`${who}님의 ${g.days}일 이용권을 삭제합니다.\n\n${undo}`)) return;
+    setBusy(true);
+    try {
+      await callBilling('admin-free-grant-delete', { id: g.id });
+      showToast(`${who}님의 ${g.days}일 이용권을 삭제했습니다.`);
+    } catch (e: any) {
+      if (window.confirm(`${e?.message ?? '되돌리지 못했습니다.'}\n\n구독은 그대로 두고 기록만 지울까요?`)) {
+        try {
+          await callBilling('admin-free-grant-delete', { id: g.id, recordOnly: true });
+          showToast('기록만 지웠습니다. 구독 기간은 바뀌지 않았습니다.');
+        } catch (e2: any) {
+          showToast(e2?.message ?? '기록을 지우지 못했습니다.');
+        }
+      }
+    } finally {
+      await Promise.all([loadGrants(), reload()]);
+      setBusy(false);
+    }
+  };
+
   const grantBody = () => ({ email: grantEmail.trim(), days: Number(grantDays), note: grantNote.trim() || undefined });
 
   const previewGrant = async () => {
@@ -760,7 +786,7 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 border-b border-line bg-paper-2">
                     <tr>
-                      {['일시', '회원', '일수', '구분', '이용 기간', '메모'].map(h => (
+                      {['일시', '회원', '일수', '구분', '이용 기간', '메모', ''].map(h => (
                         <th key={h} className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-ink-2">{h}</th>
                       ))}
                     </tr>
@@ -777,6 +803,16 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
                         <td className="whitespace-nowrap px-3 py-2 text-[12px] text-ink-2">{g.mode === 'create' ? '새로 엶' : '기간 연장'}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-[12px] tabular-nums text-ink-2">{g.beforeEnd ? `${g.beforeEnd} → ` : ''}{g.afterEnd}까지</td>
                         <td className="max-w-[180px] truncate px-3 py-2 text-[12px] text-ink-3">{g.note ?? ''}</td>
+                        <td className="px-3 py-2">
+                          <button
+                            onClick={() => deleteGrant(g)}
+                            disabled={busy}
+                            title="이용권 삭제 — 늘어난 기간을 되돌립니다"
+                            className="rounded-control border border-line px-2 py-1 text-xs text-ink-3 transition-colors hover:border-critical/40 hover:bg-critical-soft hover:text-critical disabled:opacity-30"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>

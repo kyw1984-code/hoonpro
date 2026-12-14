@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { isOwnReferral, referralNote, referrerIdFromNote } from '../src/lib/referral.js';
 import { applyDiscounts, trialDaysOf, referralRewardAmount, stillDiscounted, LIVE_COUPON_STATUSES, planExistingRedeem, couponBenefitLabel } from '../src/lib/coupon.js';
 import { parseLimits } from '../src/lib/featureLimits.js';
-import { planFreeGrant } from '../src/lib/freeGrant.js';
+import { planFreeGrant, planFreeGrantRevoke } from '../src/lib/freeGrant.js';
 import { withVat } from '../src/lib/vat.js';
 import { runCron } from '../src/lib/cronHeartbeat.js';
 import { emailFrom } from '../src/lib/emailFrom.js';
@@ -681,6 +681,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (action === 'admin-coupon-redemptions') return await adminCouponRedemptions(req, res);
       if (action === 'admin-free-grant') return await adminFreeGrant(user, req, res);
       if (action === 'admin-free-grants') return await adminFreeGrants(res);
+      if (action === 'admin-free-grant-delete') return await adminFreeGrantDelete(req, res);
       if (action === 'admin-coupon-create') return await adminCouponCreate(req, res);
       if (action === 'admin-coupon-update') return await adminCouponUpdate(req, res);
       if (action === 'admin-coupon-delete') return await adminCouponDelete(req, res);
@@ -2131,6 +2132,7 @@ async function adminFreeGrant(admin: any, req: VercelRequest, res: VercelRespons
     days,
     mode: plan.mode,
     before_end: plan.mode === 'extend' ? plan.beforeEndDate : null,
+    before_next_billing: plan.mode === 'extend' ? (sub!.next_billing_at ?? null) : null,
     after_end: plan.endDate,
     note,
   });
@@ -2147,6 +2149,62 @@ async function adminFreeGrant(admin: any, req: VercelRequest, res: VercelRespons
     { userId: target.id, kind: 'free-grant', ref: `${today}:${days}` });
 
   return res.status(200).json({ ok: true, ...summary, logged: !logError });
+}
+
+/**
+ * 무료 이용권 삭제 — 그 이용권이 바꾼 기간을 되돌리고 기록을 지운다.
+ * 판단은 src/lib/freeGrant.ts planFreeGrantRevoke. 되돌릴 수 없으면 409와 사유를 주고,
+ * recordOnly: true로 다시 부르면 구독은 그대로 두고 기록만 지운다 (화면이 한 번 더 묻는다).
+ */
+async function adminFreeGrantDelete(req: VercelRequest, res: VercelResponse) {
+  const id = String(req.body?.id || '').trim();
+  const recordOnly = req.body?.recordOnly === true;
+  if (!id) return res.status(400).json({ error: '삭제할 이용권을 지정해주세요.' });
+
+  const { data: grant } = await supabase.from('free_grants').select('*').eq('id', id).maybeSingle();
+  if (!grant) return res.status(404).json({ error: '이미 삭제된 이용권입니다.' });
+
+  if (recordOnly) {
+    const { error } = await supabase.from('free_grants').delete().eq('id', id);
+    if (error) return res.status(500).json({ error: '기록을 지우지 못했습니다.' });
+    return res.status(200).json({ ok: true, reverted: false });
+  }
+
+  const [{ data: latest }, { data: sub }] = await Promise.all([
+    supabase.from('free_grants').select('id').eq('user_id', grant.user_id)
+      .order('created_at', { ascending: false }).limit(1),
+    supabase.from('subscriptions').select('*').eq('user_id', grant.user_id).maybeSingle(),
+  ]);
+  const plan = planFreeGrantRevoke(
+    grant,
+    sub ? {
+      status: sub.status, periodEndDate: kstDateOf(sub.current_period_end),
+      next_billing_at: sub.next_billing_at, hasCard: Boolean(sub.billing_key_enc),
+    } : null,
+    latest?.[0]?.id === id,
+  );
+  if ('problem' in plan) return res.status(409).json({ error: plan.problem, canRecordOnly: true });
+
+  const now = new Date().toISOString();
+  const fields = plan.mode === 'end'
+    ? { status: 'canceled', canceled_at: now, current_period_end: now, next_billing_at: null, cancel_at_period_end: false, updated_at: now }
+    : {
+        current_period_end: `${plan.endDate}T00:00:00+09:00`,
+        ...(plan.nextBillingAt ? { next_billing_at: plan.nextBillingAt } : {}),
+        updated_at: now,
+      };
+  // 읽은 상태·결제일 그대로일 때만 바꾼다
+  let q = supabase.from('subscriptions').update(fields).eq('id', sub!.id).eq('status', sub!.status);
+  q = sub!.next_billing_at ? q.eq('next_billing_at', sub!.next_billing_at) : q.is('next_billing_at', null);
+  const { data: done, error } = await q.select('id');
+  if (error || !done || done.length === 0) {
+    return res.status(409).json({ error: '구독 정보가 방금 바뀌었습니다. 새로고침 후 다시 시도해주세요.' });
+  }
+  await supabase.from('free_grants').delete().eq('id', id);
+  return res.status(200).json({
+    ok: true, reverted: true, mode: plan.mode,
+    endDate: plan.mode === 'extend' ? plan.endDate : null,
+  });
 }
 
 /** 최근 무료 이용권 부여 기록 50건. 표가 없는 DB면 빈 목록과 함께 알린다 */
