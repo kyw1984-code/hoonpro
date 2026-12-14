@@ -1651,3 +1651,6 @@ create table if not exists free_grants (
 create index if not exists idx_free_grants_created on free_grants(created_at desc);
 alter table free_grants enable row level security;
 revoke all on free_grants from anon, authenticated;
+
+-- 무료 이용권 삭제(되돌리기)용 — 연장 전 다음 결제일. 이 칸이 생기기 전 기록은 일수만큼 당겨서 되돌린다
+alter table free_grants add column if not exists before_next_billing date;

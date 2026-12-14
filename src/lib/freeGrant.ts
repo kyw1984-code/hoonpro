@@ -79,3 +79,59 @@ export function planFreeGrant(sub: GrantSubLike | null | undefined, days: number
     beforeEndDate: before,
   };
 }
+
+// ── 이용권 삭제 (되돌리기) ─────────────────────────────────
+//
+// 기록만 지우면 늘어난 기간은 그대로 남는다. 삭제는 그 이용권이 바꾼 것을 되돌리는 일이다.
+// 되돌릴 수 있는 것은 '그 뒤로 아무것도 바뀌지 않은' 경우뿐이다:
+//   · 그 회원의 가장 최근 이용권이어야 한다 — 이용권은 쌓이므로 중간 것을 빼면 뒤의 날짜가 어긋난다
+//   · 구독의 이용 종료일이 아직 그 이용권이 만든 날짜여야 한다 — 그 사이 결제·쿠폰·다른 연장이 있었으면
+//     어디로 돌려야 할지 알 수 없다
+// 되돌릴 수 없으면 사유를 돌려주고, 화면이 '기록만 지우기'를 따로 묻는다.
+
+export interface GrantRecordLike {
+  days: number;
+  mode: string;
+  /** 연장 전 이용 종료일 */
+  before_end?: string | null;
+  /** 연장 전 다음 결제일 (이 칸이 생기기 전 기록은 없다) */
+  before_next_billing?: string | null;
+  /** 부여 후 이용 종료일 */
+  after_end: string;
+}
+
+export interface RevokeSubLike extends GrantSubLike {
+  hasCard?: boolean;
+}
+
+export type FreeGrantRevokePlan =
+  | { problem: string }
+  | { mode: 'extend'; endDate: string; nextBillingAt: string | null }
+  | { mode: 'end' };
+
+export function planFreeGrantRevoke(
+  grant: GrantRecordLike,
+  sub: RevokeSubLike | null | undefined,
+  isLatest: boolean,
+): FreeGrantRevokePlan {
+  if (!isLatest) return { problem: '이 회원에게 더 나중에 준 이용권이 있습니다. 최근 것부터 삭제해주세요.' };
+  const status = String(sub?.status ?? '');
+  if (!sub || (status !== 'trial' && status !== 'active')) {
+    return { problem: '구독 상태가 바뀌어(해지·정지·결제 실패 등) 기간을 자동으로 되돌릴 수 없습니다.' };
+  }
+  if (sub.periodEndDate !== grant.after_end) {
+    return { problem: `이용 종료일이 이용권이 만든 날짜(${grant.after_end})가 아닙니다 (지금 ${sub.periodEndDate ?? '-'}). 그 사이 결제나 다른 연장이 있었습니다.` };
+  }
+  if (grant.mode === 'create') {
+    // 카드를 등록했으면 회원이 이어서 유료로 쓰려는 것이다. 끊으면 안 된다
+    if (sub.hasCard) return { problem: '회원이 그 사이 카드를 등록했습니다. 구독을 끊지 않으려면 기간을 직접 조정해주세요.' };
+    return { mode: 'end' };
+  }
+  if (!grant.before_end) return { problem: '연장 전 종료일 기록이 없어 되돌릴 수 없습니다.' };
+  const next = sub.next_billing_at ?? null;
+  return {
+    mode: 'extend',
+    endDate: grant.before_end,
+    nextBillingAt: grant.before_next_billing ?? (next ? addDays(next, -grant.days) : null),
+  };
+}
