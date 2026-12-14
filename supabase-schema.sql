@@ -306,6 +306,22 @@ alter table coupon_redemptions add column if not exists kind text;   -- subscrib
 alter table coupon_redemptions add column if not exists detail text; -- 적용 내용 한 줄
 create index if not exists idx_redemption_created on coupon_redemptions(created_at desc);
 
+-- 관리자가 준 무료 이용권 기록. 구독 행은 덮어써지므로 누가 언제 며칠을 받았는지는 여기에만 남는다.
+create table if not exists free_grants (
+  id uuid default gen_random_uuid() primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  granted_by uuid references users(id) on delete set null,
+  days int not null,
+  mode text not null,            -- create(새로 엶) | extend(기존 구독 연장)
+  before_end date,               -- 연장 전 이용 종료일 (새로 열었으면 null)
+  after_end date not null,       -- 부여 후 이용 종료일
+  note text,
+  created_at timestamptz default now()
+);
+create index if not exists idx_free_grants_created on free_grants(created_at desc);
+alter table free_grants enable row level security;
+revoke all on free_grants from anon, authenticated;
+
 -- 친구 추천 양방향 보상 — 친구가 결제를 마치면 추천인의 다음 결제도 깎아준다.
 -- 구독 행의 coupon_id는 한 칸뿐이라 여기에 얹으면 친구가 쓴 쿠폰이 지워진다.
 -- 별도 줄로 쌓아 두고 결제할 때 오래된 것부터 하나씩 쓴다.

@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { isOwnReferral, referralNote, referrerIdFromNote } from '../src/lib/referral.js';
 import { applyDiscounts, trialDaysOf, referralRewardAmount, stillDiscounted, LIVE_COUPON_STATUSES, planExistingRedeem, couponBenefitLabel } from '../src/lib/coupon.js';
 import { parseLimits } from '../src/lib/featureLimits.js';
+import { planFreeGrant } from '../src/lib/freeGrant.js';
 import { withVat } from '../src/lib/vat.js';
 import { runCron } from '../src/lib/cronHeartbeat.js';
 import { emailFrom } from '../src/lib/emailFrom.js';
@@ -27,7 +28,7 @@ const wrapEmail = (heading: string, bodyHtml: string) =>
 //   refund           환불 — 7일 이내 미사용 전액, 그 외 잔여 기간 일할
 //   webhook          토스 결제 상태 변경 수신 (paymentKey 재조회로 검증)
 //   charge-due       크론 — 결제일 청구 + D+1/D+3 재시도 + 7일 전 사전 고지
-//   admin-*          관리자 — 쿠폰 관리 · 적용 내역 / 구독 현황
+//   admin-*          관리자 — 쿠폰 관리 · 적용 내역 / 무료 이용권 부여 / 구독 현황
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -678,6 +679,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (action === 'admin-revenue') return await adminRevenue(res);
       if (action === 'admin-coupons') return await adminCoupons(res);
       if (action === 'admin-coupon-redemptions') return await adminCouponRedemptions(req, res);
+      if (action === 'admin-free-grant') return await adminFreeGrant(user, req, res);
+      if (action === 'admin-free-grants') return await adminFreeGrants(res);
       if (action === 'admin-coupon-create') return await adminCouponCreate(req, res);
       if (action === 'admin-coupon-update') return await adminCouponUpdate(req, res);
       if (action === 'admin-coupon-delete') return await adminCouponDelete(req, res);
@@ -2027,6 +2030,141 @@ async function adminCouponRedemptions(req: VercelRequest, res: VercelResponse) {
       detail: r.detail ?? null,
       user: r.users ? { name: r.users.name, email: r.users.email } : null,
       coupon: r.coupons ?? null,
+    })),
+  });
+}
+
+/** timestamptz를 KST 날짜로 */
+function kstDateOf(ts: string | null | undefined): string | null {
+  if (!ts) return null;
+  const t = new Date(ts).getTime();
+  return Number.isFinite(t) ? new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10) : null;
+}
+
+/**
+ * 무료 이용권 부여 — 이메일로 회원을 찾아 카드 없이 N일 이용하게 한다.
+ * 판단은 src/lib/freeGrant.ts. dryRun이면 누구에게 무엇이 바뀌는지만 돌려준다
+ * (이메일을 잘못 넣어 다른 사람에게 주는 일을 막으려고 화면이 먼저 보여 준다).
+ */
+async function adminFreeGrant(admin: any, req: VercelRequest, res: VercelResponse) {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const days = Number(req.body?.days);
+  const note = String(req.body?.note || '').trim().slice(0, 200) || null;
+  const dryRun = req.body?.dryRun === true;
+  if (!email) return res.status(400).json({ error: '이메일을 입력해주세요.' });
+
+  const { data: users } = await supabase
+    .from('users').select('id, name, email, status, withdrawn_at').ilike('email', email).limit(2);
+  const target = (users ?? []).find(u => String(u.email).toLowerCase() === email);
+  if (!target) return res.status(404).json({ error: '이 이메일로 가입한 회원이 없습니다.' });
+  if (target.withdrawn_at) return res.status(400).json({ error: '탈퇴한 회원입니다.' });
+  if (target.status === 'rejected') return res.status(400).json({ error: '이용이 중지된 회원입니다.' });
+
+  const { data: sub } = await supabase.from('subscriptions').select('*').eq('user_id', target.id).maybeSingle();
+  const today = kstToday();
+  const plan = planFreeGrant(
+    sub ? { status: sub.status, periodEndDate: kstDateOf(sub.current_period_end), next_billing_at: sub.next_billing_at } : null,
+    days, today,
+  );
+  if ('problem' in plan) return res.status(400).json({ error: plan.problem });
+
+  const before = sub ? { status: sub.status, endDate: kstDateOf(sub.current_period_end), nextBillingAt: sub.next_billing_at ?? null } : null;
+  const description = plan.mode === 'create'
+    ? `${days}일 무료 이용을 새로 엽니다 — ${plan.endDate}까지 (카드 없음, 끝나면 결제 없이 종료)`
+    : `이용 기간을 ${days}일 늘립니다 — 종료일 ${plan.beforeEndDate ?? '-'} → ${plan.endDate}` +
+      (plan.nextBillingAt ? `, 다음 결제일 ${sub!.next_billing_at} → ${plan.nextBillingAt}` : '');
+  const summary = { user: { name: target.name, email: target.email }, before, mode: plan.mode, endDate: plan.endDate, description };
+  if (dryRun) return res.status(200).json({ ok: true, dryRun: true, ...summary });
+
+  const now = new Date().toISOString();
+  const endTs = `${plan.endDate}T00:00:00+09:00`;
+  if (plan.mode === 'create') {
+    // plan_id는 비울 수 없다. 기존 구독의 플랜을 쓰고, 없으면 월간 플랜을 쓴다 (금액은 청구하지 않는다)
+    let planId: string | null = sub?.plan_id ?? null;
+    if (!planId) {
+      const { data: p } = await supabase.from('plans').select('id').eq('interval', 'month').eq('active', true)
+        .order('price', { ascending: true }).limit(1);
+      planId = p?.[0]?.id ?? DEFAULT_PLAN_ID;
+    }
+    const fields = {
+      user_id: target.id,
+      plan_id: planId,
+      status: 'trial',
+      // customer_key는 비울 수 없다. 회원이 나중에 카드를 등록하면 새 값으로 바뀐다
+      customer_key: sub?.customer_key ?? `grant_${crypto.randomUUID()}`,
+      current_period_start: now,
+      current_period_end: endTs,
+      next_billing_at: plan.endDate,
+      // 끝나는 날 결제 없이 해지되게 예약한다. 카드를 등록하고 [해지 취소]하면 이어서 유료로 간다
+      cancel_at_period_end: true,
+      canceled_at: null,
+      fail_count: 0,
+      coupon_id: null,
+      coupon_remaining_cycles: 0,
+      updated_at: now,
+    };
+    const q = sub
+      ? supabase.from('subscriptions').update(fields).eq('id', sub.id).eq('status', sub.status).select('id')
+      : supabase.from('subscriptions').insert(fields).select('id');
+    const { data: done, error } = await q;
+    if (error || !done || done.length === 0) {
+      return res.status(409).json({ error: '구독 정보가 방금 바뀌었거나 저장하지 못했습니다. 다시 시도해주세요.' });
+    }
+  } else {
+    // 읽은 상태·결제일 그대로일 때만 바꾼다 (그 사이 크론이 청구했으면 옛 값으로 미루면 안 된다)
+    let q = supabase.from('subscriptions').update({
+      current_period_end: endTs,
+      ...(plan.nextBillingAt ? { next_billing_at: plan.nextBillingAt } : {}),
+      updated_at: now,
+    }).eq('id', sub!.id).eq('status', sub!.status);
+    q = sub!.next_billing_at ? q.eq('next_billing_at', sub!.next_billing_at) : q.is('next_billing_at', null);
+    const { data: done, error } = await q.select('id');
+    if (error || !done || done.length === 0) {
+      return res.status(409).json({ error: '구독 정보가 방금 바뀌었습니다. 다시 시도해주세요.' });
+    }
+  }
+
+  // 기록 — 표가 아직 없는 DB에서는 경고만 남긴다 (이용권 자체는 이미 들어갔다)
+  const { error: logError } = await supabase.from('free_grants').insert({
+    user_id: target.id,
+    granted_by: admin.userId ?? null,
+    days,
+    mode: plan.mode,
+    before_end: plan.mode === 'extend' ? plan.beforeEndDate : null,
+    after_end: plan.endDate,
+    note,
+  });
+  if (logError) console.warn('[billing] free_grants 기록 실패', logError.code, logError.message);
+
+  await sendEmail(target.email, `[훈프로] ${days}일 무료 이용권이 지급됐습니다`, wrapEmail(
+    '무료 이용권이 지급됐습니다',
+    `<p>${target.name ?? ''}님, 훈프로 <b style="color:#e8ecf5;">${days}일 무료 이용권</b>이 지급됐습니다.</p>` +
+    `<p>이용 기간: <b style="color:#e8ecf5;">${plan.endDate}</b>까지</p>` +
+    (plan.mode === 'create'
+      ? `<p style="color:#b9c2d8;font-size:13px;">카드 등록 없이 이용하실 수 있고, 기간이 끝나면 결제 없이 종료됩니다.</p>`
+      : `<p style="color:#b9c2d8;font-size:13px;">기존 구독의 이용 기간과 다음 결제일이 ${days}일 뒤로 미뤄졌습니다.</p>`) +
+    emailButton('훈프로 열기')),
+    { userId: target.id, kind: 'free-grant', ref: `${today}:${days}` });
+
+  return res.status(200).json({ ok: true, ...summary, logged: !logError });
+}
+
+/** 최근 무료 이용권 부여 기록 50건. 표가 없는 DB면 빈 목록과 함께 알린다 */
+async function adminFreeGrants(res: VercelResponse) {
+  const { data, error } = await supabase
+    .from('free_grants')
+    .select('id, days, mode, before_end, after_end, note, created_at, users!free_grants_user_id_fkey(name, email)')
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) {
+    if (['42P01', 'PGRST205', 'PGRST200'].includes(String(error.code))) return res.status(200).json({ grants: [], tableMissing: true });
+    return res.status(500).json({ error: '무료 이용권 기록을 불러오지 못했습니다.' });
+  }
+  return res.status(200).json({
+    grants: (data ?? []).map((g: any) => ({
+      id: g.id, days: g.days, mode: g.mode, beforeEnd: g.before_end, afterEnd: g.after_end,
+      note: g.note, createdAt: g.created_at,
+      user: g.users ? { name: g.users.name, email: g.users.email } : null,
     })),
   });
 }
