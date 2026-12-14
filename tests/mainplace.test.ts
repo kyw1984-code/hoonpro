@@ -40,6 +40,7 @@ function fakeSources(over: Partial<MainplaceSources> = {}) {
     ], now),
     openErrorCount: async () => 2,
     emailFailed30: async () => 0,
+    freeGrants30: async () => 1,
     billingStats: async () => ({
       counts: { trial: 4, active: 10, past_due: 1, paused: 1, canceled: 3 },
       totalSubscribers: 15, mrr: 547800, cancelScheduled: 2,
@@ -139,6 +140,7 @@ test('지표: 관리자 집계를 그대로 옮기고 기간은 AI 사용량에�
   assert.equal(v.members.value, 40);
   assert.equal(v.ai_calls.value, 12);
   assert.equal(v.ai_cost_usd.value, 0.46);
+  assert.equal(v.free_grants_30d.value, 1);
   // 선언한 지표와 보낸 지표가 같아야 허브 화면에 빈칸이 안 생긴다
   assert.deepEqual(Object.keys(v).sort(), MAINPLACE_MANIFEST.metrics.map((m) => m.key).sort());
 

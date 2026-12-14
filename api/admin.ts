@@ -269,6 +269,14 @@ const mainplaceSources: MainplaceSources = {
   cronHealth: async () => (await captureJson((res) => handleCronHealth(res))).jobs,
   openErrorCount: async () => (await captureJson((res) => handleErrors(internalReq(), res))).openCount,
   emailFailed30: async () => (await captureJson((res) => handleEmailLog(internalReq(), res))).failed30,
+  // 건수만 센다 — 누가 받았는지는 내보내지 않는다
+  freeGrants30: async () => {
+    const since = new Date(Date.now() - 30 * 86400000).toISOString();
+    const { count, error } = await supabase
+      .from('free_grants').select('id', { count: 'exact', head: true }).gte('created_at', since);
+    if (error) throw new Error(error.message);
+    return count ?? 0;
+  },
   billingStats: () => captureJson((res) => adminStats(res)),
   billingRevenue: () => captureJson((res) => adminRevenue(res)),
   aiUsage: async (period) => (await captureJson((res) => handleStats(internalReq({ query: { period } }), res))).totals,
