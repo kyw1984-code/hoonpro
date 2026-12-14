@@ -1635,3 +1635,19 @@ create table if not exists mainplace_audit (
 create index if not exists idx_mainplace_audit_at on mainplace_audit(at desc);
 alter table mainplace_audit enable row level security;
 revoke all on mainplace_audit from anon, authenticated;
+
+-- 관리자가 준 무료 이용권 기록. 구독 행은 덮어써지므로 누가 언제 며칠을 받았는지는 여기에만 남는다.
+create table if not exists free_grants (
+  id uuid default gen_random_uuid() primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  granted_by uuid references users(id) on delete set null,
+  days int not null,
+  mode text not null,            -- create(새로 엶) | extend(기존 구독 연장)
+  before_end date,               -- 연장 전 이용 종료일 (새로 열었으면 null)
+  after_end date not null,       -- 부여 후 이용 종료일
+  note text,
+  created_at timestamptz default now()
+);
+create index if not exists idx_free_grants_created on free_grants(created_at desc);
+alter table free_grants enable row level security;
+revoke all on free_grants from anon, authenticated;

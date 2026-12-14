@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, Ticket, Plus, RefreshCw, Power, Loader2, AlertTriangle, Trash2 } from 'lucide-react';
+import { CreditCard, Ticket, Plus, RefreshCw, Power, Loader2, AlertTriangle, Trash2, Gift } from 'lucide-react';
 import { couponBenefitLabel } from '../../lib/coupon';
 import { isReferralNote } from '../../lib/referral';
 import { getToken } from '../../lib/auth';
@@ -40,6 +40,26 @@ interface CouponRow {
   fallback_code?: string | null;
   /** 지금 이 쿠폰으로 할인받고 있는 구독 수 — 서버가 세어서 내려준다 */
   inUse?: number;
+}
+
+/** 무료 이용권 미리보기·결과 */
+interface FreeGrantResult {
+  user: { name: string; email: string };
+  before: { status: string; endDate: string | null; nextBillingAt: string | null } | null;
+  mode: 'create' | 'extend';
+  endDate: string;
+  description: string;
+}
+
+interface FreeGrantRow {
+  id: string;
+  days: number;
+  mode: 'create' | 'extend';
+  beforeEnd: string | null;
+  afterEnd: string;
+  note: string | null;
+  createdAt: string;
+  user: { name: string; email: string } | null;
 }
 
 /** 쿠폰 적용 내역 한 줄 */
@@ -157,6 +177,13 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   const [payTotals, setPayTotals] = useState<any>(null);
   const [coupons, setCoupons] = useState<CouponRow[]>([]);
   const [redemptions, setRedemptions] = useState<RedemptionRow[] | null>(null);
+  // 무료 이용권 — 이메일·일수를 넣고 [확인]으로 누구에게 무엇이 바뀌는지 본 뒤 [부여]
+  const [grantEmail, setGrantEmail] = useState('');
+  const [grantDays, setGrantDays] = useState('60');
+  const [grantNote, setGrantNote] = useState('');
+  const [grantPreview, setGrantPreview] = useState<FreeGrantResult | null>(null);
+  const [grants, setGrants] = useState<FreeGrantRow[] | null>(null);
+  const [grantsTableMissing, setGrantsTableMissing] = useState(false);
   /** 적용 내역을 이 쿠폰으로만 좁힌다 ('' = 전체) */
   const [redemptionCoupon, setRedemptionCoupon] = useState('');
   /** 적용 내역 구분 필터 ('' = 전체, existing = 구독 중 추가만) */
@@ -207,6 +234,46 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   };
 
   useEffect(() => { reload(); }, []);
+
+  const loadGrants = async () => {
+    try {
+      const data = await callBilling('admin-free-grants');
+      setGrants(data.grants ?? []);
+      setGrantsTableMissing(Boolean(data.tableMissing));
+    } catch {
+      setGrants([]);
+    }
+  };
+  useEffect(() => { loadGrants(); }, []);
+
+  const grantBody = () => ({ email: grantEmail.trim(), days: Number(grantDays), note: grantNote.trim() || undefined });
+
+  const previewGrant = async () => {
+    setBusy(true);
+    try {
+      setGrantPreview(await callBilling('admin-free-grant', { ...grantBody(), dryRun: true }));
+    } catch (e: any) {
+      setGrantPreview(null);
+      showToast(e?.message ?? '회원을 확인하지 못했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyGrant = async () => {
+    if (!grantPreview) return;
+    setBusy(true);
+    try {
+      const r: FreeGrantResult = await callBilling('admin-free-grant', grantBody());
+      showToast(`${r.user.name ?? r.user.email}님에게 ${grantDays}일 무료 이용권을 줬습니다 (${r.endDate}까지).`);
+      setGrantEmail(''); setGrantNote(''); setGrantPreview(null);
+      await Promise.all([loadGrants(), reload()]);
+    } catch (e: any) {
+      showToast(e?.message ?? '무료 이용권을 주지 못했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // 쿠폰 적용 내역 — 쿠폰을 고르면 그 쿠폰만 서버에서 다시 받는다
   const loadRedemptions = async (couponId: string, kind: string) => {
@@ -623,6 +690,101 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
         <button onClick={testSms} disabled={smsBusy} className="rounded-control border border-line px-4 py-2 text-[13px] font-semibold text-ink hover:opacity-90 disabled:opacity-40">
           {smsBusy ? '보내는 중…' : '문자 테스트'}
         </button>
+      </div>
+
+      {/* 무료 이용권 부여 — 카드 없이 N일 이용하게 한다 (판단은 src/lib/freeGrant.ts) */}
+      <div>
+        <div className="mb-4 flex items-center gap-2">
+          <Gift className="h-5 w-5 text-accent" />
+          <h3 className="text-lg font-semibold text-ink">무료 이용권 부여</h3>
+        </div>
+        <div className="rounded-card border border-line bg-paper p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_120px]">
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-ink-2">회원 이메일</label>
+              <input className={inputCls} type="email" placeholder="가입한 이메일" value={grantEmail}
+                onChange={e => { setGrantEmail(e.target.value); setGrantPreview(null); }} />
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-ink-2">일수</label>
+              <input className={inputCls} type="number" min={1} max={365} value={grantDays}
+                onChange={e => { setGrantDays(e.target.value); setGrantPreview(null); }} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-[12px] font-medium text-ink-2">메모 (선택)</label>
+              <input className={inputCls} placeholder="예: 강의 수강 보상" value={grantNote}
+                onChange={e => setGrantNote(e.target.value)} />
+            </div>
+          </div>
+
+          {grantPreview && (
+            <div className="mt-4 rounded-control border border-accent-line bg-paper-2 px-4 py-3 text-[13px]">
+              <p className="font-semibold text-ink">{grantPreview.user.name} <span className="font-normal text-ink-3">({grantPreview.user.email})</span></p>
+              <p className="mt-0.5 text-[12px] text-ink-3">
+                지금: {grantPreview.before ? `${SUB_STATUS[grantPreview.before.status]?.text ?? grantPreview.before.status}${grantPreview.before.endDate ? ` · ${grantPreview.before.endDate}까지` : ''}` : '구독 없음'}
+              </p>
+              <p className="mt-1.5 text-positive">{grantPreview.description}</p>
+            </div>
+          )}
+
+          <div className="mt-4 flex gap-2">
+            {grantPreview ? (
+              <>
+                <button onClick={applyGrant} disabled={busy}
+                  className="flex items-center gap-1.5 rounded-control bg-accent px-4 py-2 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40">
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gift className="h-4 w-4" />} {grantDays}일 부여
+                </button>
+                <button onClick={() => setGrantPreview(null)} disabled={busy}
+                  className="rounded-control border border-line px-4 py-2 text-[13px] text-ink-2 hover:text-ink disabled:opacity-40">취소</button>
+              </>
+            ) : (
+              <button onClick={previewGrant} disabled={busy || !grantEmail.trim() || !grantDays}
+                className="rounded-control bg-ink px-4 py-2 text-[13px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40">
+                회원 확인
+              </button>
+            )}
+          </div>
+          <p className="mt-3 text-[11.5px] leading-relaxed text-ink-3">
+            구독이 없거나 해지·정지된 회원은 카드 없이 무료 이용을 새로 엽니다. 기간이 끝나면 결제 없이 종료되고,
+            그 사이 회원이 카드를 등록한 뒤 [해지 취소]를 누르면 이어서 유료로 갑니다.
+            구독 중인 회원은 이용 종료일과 다음 결제일이 그만큼 뒤로 밀립니다. 결제 실패 재시도 중인 회원에게는 줄 수 없습니다.
+            회원에게 안내 메일이 갑니다.
+          </p>
+
+          {/* 최근 부여 기록 */}
+          {grantsTableMissing ? (
+            <p className="mt-4 text-[12px] text-caution">기록 표(free_grants)가 아직 DB에 없어 부여 기록이 남지 않습니다. 이용권은 정상으로 들어갑니다.</p>
+          ) : grants && grants.length > 0 && (
+            <div className="mt-4 overflow-hidden rounded-control border border-line">
+              <div className="max-h-[260px] overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 border-b border-line bg-paper-2">
+                    <tr>
+                      {['일시', '회원', '일수', '구분', '이용 기간', '메모'].map(h => (
+                        <th key={h} className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-ink-2">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {grants.map(g => (
+                      <tr key={g.id}>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12px] tabular-nums text-ink-2">{kstDateTime(g.createdAt)}</td>
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <p className="text-[12.5px] text-ink">{g.user?.name ?? '(탈퇴 회원)'}</p>
+                          {g.user?.email && <p className="text-[11px] text-ink-3">{g.user.email}</p>}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-ink">{g.days}일</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12px] text-ink-2">{g.mode === 'create' ? '새로 엶' : '기간 연장'}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12px] tabular-nums text-ink-2">{g.beforeEnd ? `${g.beforeEnd} → ` : ''}{g.afterEnd}까지</td>
+                        <td className="max-w-[180px] truncate px-3 py-2 text-[12px] text-ink-3">{g.note ?? ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 쿠폰 관리 */}
