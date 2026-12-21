@@ -130,7 +130,7 @@ const PENDING_KEY = 'hoonpro_billing_pending';
 
 let tossSdkPromise: Promise<void> | null = null;
 
-function loadTossSdk(): Promise<void> {
+export function loadTossSdk(): Promise<void> {
   if (window.TossPayments) return Promise.resolve();
   if (!tossSdkPromise) {
     tossSdkPromise = new Promise((resolve, reject) => {

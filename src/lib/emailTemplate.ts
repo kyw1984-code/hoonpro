@@ -22,13 +22,25 @@ export function toHtmlParagraphs(text: string): string {
   return escapeHtml(text).replace(/\n/g, '<br>');
 }
 
-export function wrapEmail(heading: string, bodyHtml: string, footerNote?: string): string {
+/** 메일 머리·바닥의 브랜드. 결제는 훈프로가 받지만 다른 서비스(AI 김선생)의 메일은 그 이름으로 보낸다 */
+export interface EmailBrand {
+  /** 머리 동그라미 안 한 글자 */
+  mark: string;
+  name: string;
+  sub: string;
+  site: string;
+  siteLabel: string;
+}
+
+const HOONPRO_BRAND: EmailBrand = { mark: '훈', name: '쇼크트리 훈프로', sub: 'AI 자동화', site: SITE, siteLabel: 'hoonproai.com' };
+
+export function wrapEmail(heading: string, bodyHtml: string, footerNote?: string, brand: EmailBrand = HOONPRO_BRAND): string {
   const note = footerNote ?? '본 메일은 발신 전용입니다. 문의는 서비스 내 [건의·문의]에 남겨주세요.';
   return `<div style="margin:0;padding:24px 12px;background:#0b1020;font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;">
   <div style="max-width:520px;margin:0 auto;background:#141b31;border:1px solid #1c2542;border-radius:18px;overflow:hidden;">
     <div style="padding:22px 28px 0;">
-      <span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;border-radius:9px;background:linear-gradient(135deg,#7cf5ff,#8b7bff);color:#0b1020;font-weight:800;font-size:14px;">훈</span>
-      <span style="margin-left:9px;font-size:14px;font-weight:600;color:#e8ecf5;vertical-align:middle;">쇼크트리 훈프로 <span style="color:#5a627a;font-weight:500;">AI 자동화</span></span>
+      <span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;border-radius:9px;background:linear-gradient(135deg,#7cf5ff,#8b7bff);color:#0b1020;font-weight:800;font-size:14px;">${escapeHtml(brand.mark)}</span>
+      <span style="margin-left:9px;font-size:14px;font-weight:600;color:#e8ecf5;vertical-align:middle;">${escapeHtml(brand.name)} <span style="color:#5a627a;font-weight:500;">${escapeHtml(brand.sub)}</span></span>
     </div>
     <div style="padding:18px 28px 26px;">
       <h1 style="margin:0 0 14px;font-size:19px;line-height:1.4;color:#ffffff;font-weight:700;">${escapeHtml(heading)}</h1>
@@ -36,7 +48,7 @@ export function wrapEmail(heading: string, bodyHtml: string, footerNote?: string
     </div>
     <div style="padding:16px 28px;border-top:1px solid #1c2542;font-size:11.5px;line-height:1.7;color:#5a627a;">
       ${escapeHtml(note)}<br>
-      <a href="${SITE}" style="color:#7cf5ff;text-decoration:none;">hoonproai.com</a>
+      <a href="${brand.site}" style="color:#7cf5ff;text-decoration:none;">${escapeHtml(brand.siteLabel)}</a>
     </div>
   </div>
 </div>`;

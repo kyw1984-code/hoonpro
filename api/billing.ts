@@ -5,10 +5,12 @@ import { isOwnReferral, referralNote, referrerIdFromNote } from '../src/lib/refe
 import { applyDiscounts, trialDaysOf, referralRewardAmount, stillDiscounted, LIVE_COUPON_STATUSES, planExistingRedeem, couponBenefitLabel } from '../src/lib/coupon.js';
 import { parseLimits } from '../src/lib/featureLimits.js';
 import { planFreeGrant, planFreeGrantRevoke } from '../src/lib/freeGrant.js';
+import { AIKIM_PLANS, AIKIM_SITE, AIKIM_RETRY_DAYS, AIKIM_MAX_FAIL, aikimAccess, aikimRefundDecision, isAikimPlan } from '../src/lib/aikim.js';
+import { verifyAikimTicket, signAikimNotice, type AikimTicket } from '../src/lib/aikimToken.js';
 import { withVat } from '../src/lib/vat.js';
 import { runCron } from '../src/lib/cronHeartbeat.js';
 import { emailFrom } from '../src/lib/emailFrom.js';
-import { wrapEmail as wrapEmailBase } from '../src/lib/emailTemplate.js';
+import { wrapEmail as wrapEmailBase, type EmailBrand } from '../src/lib/emailTemplate.js';
 import { sendAdminSms, paymentSmsText, adminSmsRecipients } from '../src/lib/adminSms.js';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
@@ -28,6 +30,7 @@ const wrapEmail = (heading: string, bodyHtml: string) =>
 //   refund           환불 — 7일 이내 미사용 전액, 그 외 잔여 기간 일할
 //   webhook          토스 결제 상태 변경 수신 (paymentKey 재조회로 검증)
 //   charge-due       크론 — 결제일 청구 + D+1/D+3 재시도 + 7일 전 사전 고지
+//   aikim-*          AI 김선생(aikim.app) 구독 — 결제 화면은 훈프로, 이용권은 AI 김선생 (로그인 대신 서명된 표)
 //   admin-*          관리자 — 쿠폰 관리 · 적용 내역 / 무료 이용권 부여 / 구독 현황
 
 const supabase = createClient(
@@ -657,6 +660,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
+    // ── AI 김선생 구독 (훈프로 로그인이 아니라 AI 김선생이 서명한 표로 확인한다) ──
+    if (action.startsWith('aikim-')) {
+      if (action === 'aikim-info') return await aikimInfo(req, res);
+      if (action === 'aikim-subscribe') return await aikimSubscribe(req, res);
+      if (action === 'aikim-cancel') return await aikimCancel(req, res);
+      if (action === 'aikim-resume') return await aikimResume(req, res);
+      if (action === 'aikim-change-plan') return await aikimChangePlan(req, res);
+      if (action === 'aikim-change-card') return await aikimChangeCard(req, res);
+      if (action === 'aikim-refund') return await aikimRefund(req, res);
+      return res.status(400).json({ error: '잘못된 요청입니다.' });
+    }
+
     // 이하 전부 로그인 필요
     const user = verifyAuth(req);
     if (!user) return res.status(401).json({ error: '로그인이 필요합니다.' });
@@ -681,6 +696,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (action === 'admin-coupon-redemptions') return await adminCouponRedemptions(req, res);
       if (action === 'admin-free-grant') return await adminFreeGrant(user, req, res);
       if (action === 'admin-free-grants') return await adminFreeGrants(res);
+      if (action === 'admin-aikim') return await adminAikim(res);
       if (action === 'admin-free-grant-delete') return await adminFreeGrantDelete(req, res);
       if (action === 'admin-coupon-create') return await adminCouponCreate(req, res);
       if (action === 'admin-coupon-update') return await adminCouponUpdate(req, res);
@@ -1551,10 +1567,19 @@ async function chargeDue(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  // AI 김선생 구독도 같은 크론에서 청구한다. 여기서 무엇이 터져도 훈프로 쪽은 이미 끝났다.
+  let aikim: Record<string, number> | { error: string } = {};
+  try {
+    aikim = await chargeAikimDue(today);
+  } catch (e: any) {
+    aikim = { error: e?.message ?? String(e) };
+    await logSystemError('AI 김선생 결제', 'AI 김선생 정기결제 처리 중 오류', { detail: e?.message ?? String(e) });
+  }
+
   const cleaned = await cleanupOldRows();
   await sendDailyOpsReport(today, summary);
 
-  return res.status(200).json({ ok: true, date: today, ...summary, cleaned });
+  return res.status(200).json({ ok: true, date: today, ...summary, aikim, cleaned });
 }
 
 // ── 오래된 로그 정리 ───────────────────────────────────────
@@ -2366,5 +2391,468 @@ async function adminSubscriptions(req: VercelRequest, res: VercelResponse) {
     subscriptions: data ?? [],
     byStatus,
     range: { from: isDate(from) ? from : null, to: isDate(to) ? to : null },
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// AI 김선생(aikim.app) 구독 — 결제는 여기서, 이용권은 AI 김선생에서
+// ═══════════════════════════════════════════════════════════════════
+//
+// AI 김선생 사이트는 토스 심사를 따로 받지 않았다. 그래서 결제창·카드 등록은 반드시 이 사이트
+// (hoonproai.com)에서만 연다. AI 김선생은 서명한 표(ticket)를 들려 회원을 이쪽 결제 화면으로 보내고,
+// 이쪽은 결제가 될 때마다 AI 김선생에 요금제·기간을 알린다(notice). 설계: docs/tubio-billing-plan.md.
+//
+// 훈프로 회원 구독(subscriptions)과는 표도 매출도 따로다 (aikim_subscriptions, aikim_payments).
+
+const aikimSecret = () => (process.env.AIKIM_BILLING_SECRET || '').trim();
+const aikimBase = () => (process.env.AIKIM_SITE_URL || AIKIM_SITE).replace(/\/+$/, '');
+
+const AIKIM_BRAND: EmailBrand = { mark: '김', name: 'AI 김선생', sub: '유튜브 영상 제작', site: AIKIM_SITE, siteLabel: 'aikim.app' };
+const aikimEmail = (heading: string, bodyHtml: string) => wrapEmailBase(
+  heading, bodyHtml,
+  '본 메일은 발신 전용입니다. AI 김선생 결제는 주식회사 오브원(hoonproai.com)이 처리하며, 카드 명세서에는 주식회사 오브원으로 표시됩니다.',
+  AIKIM_BRAND,
+);
+const aikimButton = (label: string, href = `${AIKIM_SITE}/app/settings?section=account`) => emailButton(label, href);
+const aikimPlanName = (plan: string) => (isAikimPlan(plan) ? AIKIM_PLANS[plan].name : plan);
+
+/** 요청에 실린 표를 확인한다. 실패하면 응답을 보내고 null */
+async function aikimTicketOf(req: VercelRequest, res: VercelResponse): Promise<AikimTicket | null> {
+  if (!aikimSecret()) {
+    res.status(503).json({ error: 'AI 김선생 결제 연동 설정이 아직 끝나지 않았습니다.' });
+    return null;
+  }
+  const t = await verifyAikimTicket(String(req.body?.ticket || ''), aikimSecret());
+  if (!t) {
+    res.status(401).json({ error: '결제 화면이 만료됐습니다. AI 김선생의 [요금제] 화면에서 다시 열어 주세요.', expired: true });
+    return null;
+  }
+  return t;
+}
+
+async function aikimSubOf(ws: string): Promise<any | null> {
+  const { data } = await supabase.from('aikim_subscriptions').select('*').eq('workspace_id', ws).maybeSingle();
+  return data ?? null;
+}
+
+/** 구독 행을 바꾸고 바뀐 행을 돌려준다. updated_at은 늘 새로 찍는다 — AI 김선생이 알림 순서를 가리는 값이다 */
+async function aikimUpdate(id: string, fields: Record<string, unknown>, guard?: Record<string, unknown>): Promise<any | null> {
+  let q = supabase.from('aikim_subscriptions').update({ ...fields, updated_at: new Date().toISOString() }).eq('id', id);
+  for (const [k, v] of Object.entries(guard ?? {})) q = v === null ? q.is(k, null) : q.eq(k, v as any);
+  const { data } = await q.select('*');
+  return data?.[0] ?? null;
+}
+
+/**
+ * AI 김선생에 지금 상태를 알린다. 실패해도 결제는 이미 끝났으므로 되돌리지 않는다 —
+ * sync_error를 남기고, 매일 크론이 다시 보낸다.
+ */
+async function aikimNotify(sub: any, event: string): Promise<boolean> {
+  const secret = aikimSecret();
+  if (!secret || !sub) return false;
+  const access = aikimAccess(sub);
+  let error = '';
+  try {
+    const token = await signAikimNotice({
+      op: 'apply', ws: sub.workspace_id, plan: access.plan, status: access.status,
+      periodStart: sub.current_period_start ?? null, periodEnd: access.periodEnd,
+      seq: Date.parse(sub.updated_at) || Date.now(), event,
+    }, secret);
+    const r = await fetch(`${aikimBase()}/api/hoonpro/billing`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }), signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) error = `${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`;
+  } catch (e: any) {
+    error = e?.message ?? String(e);
+  }
+  // 알린 뒤에 행이 또 바뀌었으면(updated_at이 다르면) 그 변경은 아직 못 알린 것이다 — 표시하지 않는다
+  await supabase.from('aikim_subscriptions')
+    .update(error ? { sync_error: error.slice(0, 300) } : { synced_at: new Date().toISOString(), sync_error: null })
+    .eq('id', sub.id).eq('updated_at', sub.updated_at);
+  if (error) {
+    await logSystemError('AI 김선생 결제', `AI 김선생에 구독 상태를 알리지 못했습니다 (${event}) — 크론이 다시 보냅니다`, { detail: error, severity: 'warn' });
+  }
+  return !error;
+}
+
+/** 환불 판정용 — 이 시각 이후 AI 김선생에서 쓴 횟수. 묻지 못하면 null (쓴 것으로 본다) */
+async function aikimUsageSince(ws: string, since: string): Promise<number | null> {
+  try {
+    const token = await signAikimNotice({ op: 'usage', ws, since }, aikimSecret());
+    const r = await fetch(`${aikimBase()}/api/hoonpro/billing`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }), signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) return null;
+    const j: any = await r.json();
+    return Number.isFinite(Number(j?.count)) ? Number(j.count) : null;
+  } catch {
+    return null;
+  }
+}
+
+function aikimSubView(sub: any) {
+  if (!sub) return null;
+  return {
+    status: sub.status, plan: sub.plan, nextPlan: sub.next_plan ?? null,
+    cardSummary: sub.card_summary, currentPeriodEnd: sub.current_period_end, nextBillingAt: sub.next_billing_at,
+    cancelAtPeriodEnd: sub.cancel_at_period_end, failCount: sub.fail_count,
+  };
+}
+
+/** 결제 화면을 여는 데 필요한 것 — 요금표, 지금 구독, 결제 내역 */
+async function aikimInfo(req: VercelRequest, res: VercelResponse) {
+  const t = await aikimTicketOf(req, res);
+  if (!t) return;
+  const sub = await aikimSubOf(t.ws);
+  const { data: pays } = await supabase.from('aikim_payments')
+    .select('order_name, amount, supply_amount, vat_amount, status, fail_reason, receipt_url, approved_at, refunded_amount, created_at')
+    .eq('workspace_id', t.ws).order('created_at', { ascending: false }).limit(12);
+  return res.status(200).json({
+    ticket: { purpose: t.purpose, plan: t.plan, email: t.email, returnUrl: t.ret },
+    plans: Object.values(AIKIM_PLANS).map(p => ({ ...p, chargedPrice: withVat(p.price).total, vat: withVat(p.price).vat })),
+    subscription: aikimSubView(sub),
+    payments: pays ?? [],
+    tossReady: Boolean(process.env.TOSS_SECRET_KEY),
+  });
+}
+
+/** 카드 등록 + 첫 결제 → AI 김선생 요금제 켜기 */
+async function aikimSubscribe(req: VercelRequest, res: VercelResponse) {
+  const t = await aikimTicketOf(req, res);
+  if (!t) return;
+  const { authKey, customerKey } = req.body ?? {};
+  const planId = isAikimPlan(req.body?.plan) ? req.body.plan : t.plan;
+  if (!planId) return res.status(400).json({ error: '요금제를 골라 주세요.' });
+  if (!authKey || !customerKey) return res.status(400).json({ error: '카드 등록 정보가 없습니다.' });
+  if (!process.env.TOSS_SECRET_KEY) return res.status(500).json({ error: '결제 설정이 완료되지 않았습니다.' });
+
+  const existing = await aikimSubOf(t.ws);
+  if (existing && ['active', 'past_due'].includes(existing.status)) {
+    return res.status(409).json({ error: '이미 구독 중입니다. 요금제 변경·카드 변경은 구독 관리에서 해 주세요.' });
+  }
+
+  const { billingKey, cardSummary } = await tossIssueBillingKey(String(authKey), String(customerKey));
+  const plan = AIKIM_PLANS[planId];
+  const today = kstToday();
+  const periodEnd = addMonths(today, 1);
+  const now = new Date().toISOString();
+  const fields = {
+    workspace_id: t.ws, plan: planId, next_plan: null, status: 'active',
+    email: t.email, name: t.name,
+    billing_key_enc: encryptBillingKey(billingKey), customer_key: String(customerKey), card_summary: cardSummary,
+    current_period_start: now, current_period_end: `${periodEnd}T00:00:00+09:00`, next_billing_at: periodEnd,
+    fail_count: 0, cancel_at_period_end: false, canceled_at: null, cancel_reason: null,
+  };
+
+  // 자리를 먼저 잡는다 — 두 번 눌러도 한 번만 결제된다 (새 행은 workspace_id 유일, 기존 행은 읽은 그대로일 때만)
+  let sub: any;
+  if (existing) {
+    sub = await aikimUpdate(existing.id, fields, { status: existing.status, updated_at: existing.updated_at });
+  } else {
+    const { data } = await supabase.from('aikim_subscriptions').insert({ ...fields, updated_at: now }).select('*');
+    sub = data?.[0] ?? null;
+  }
+  if (!sub) return res.status(409).json({ error: '결제가 이미 진행 중입니다. 잠시 후 구독 관리에서 확인해 주세요.' });
+
+  const { supply, vat, total: amount } = withVat(plan.price);
+  const orderId = newOrderId();
+  const orderName = `AI 김선생 ${plan.name} 구독`;
+  const result = await tossCharge(billingKey, String(customerKey), orderId, amount, orderName, t.email, t.name ?? '');
+  await supabase.from('aikim_payments').insert({
+    subscription_id: sub.id, workspace_id: t.ws, order_id: orderId, order_name: orderName, plan: planId,
+    amount, supply_amount: supply, vat_amount: vat, status: result.ok ? 'paid' : 'failed',
+    payment_key: result.paymentKey ?? null, fail_reason: result.failReason ?? null,
+    receipt_url: result.receiptUrl ?? null, approved_at: result.approvedAt ?? null,
+  });
+
+  if (!result.ok) {
+    await aikimUpdate(sub.id, { status: 'canceled', canceled_at: new Date().toISOString(), next_billing_at: null });
+    return res.status(402).json({ error: `결제에 실패했습니다: ${result.failReason}` });
+  }
+
+  const synced = await aikimNotify(sub, 'subscribe');
+  await sendEmail(t.email, `[AI 김선생] ${plan.name} 구독 시작 — ${won(amount)} 결제 완료`, aikimEmail(
+    '구독이 시작됐습니다',
+    `<p>AI 김선생 <b style="color:#e8ecf5;">${plan.name}</b> 요금제가 시작됐습니다. 매월 크레딧 ${plan.credits.toLocaleString('ko-KR')}을 드립니다.</p>` +
+    `<p>결제 금액: <b style="color:#e8ecf5;">${won(amount)}</b> (공급가액 ${won(supply)} + 부가세 ${won(vat)})<br>` +
+    `다음 결제일: <b style="color:#e8ecf5;">${periodEnd}</b></p>` +
+    `<p style="color:#b9c2d8;font-size:13px;">결제 후 7일 이내에 한 번도 사용하지 않으셨다면 전액 환불됩니다. 그 뒤에는 해지하면 결제한 기간까지 이용하고 다음 결제가 멈춥니다.</p>` +
+    (result.receiptUrl ? emailButton('영수증 보기', result.receiptUrl) : aikimButton('AI 김선생 열기'))),
+    { kind: 'aikim-subscribe-ok', ref: orderId });
+  await sendAdminSms(paymentSmsText('신규', t.name ?? t.email, amount, `AI김선생 ${plan.name}`));
+  return res.status(200).json({ ok: true, plan: planId, nextBillingAt: periodEnd, synced });
+}
+
+async function aikimLiveSub(req: VercelRequest, res: VercelResponse): Promise<{ t: AikimTicket; sub: any } | null> {
+  const t = await aikimTicketOf(req, res);
+  if (!t) return null;
+  const sub = await aikimSubOf(t.ws);
+  if (!sub || sub.status === 'canceled') {
+    res.status(404).json({ error: '진행 중인 구독이 없습니다.' });
+    return null;
+  }
+  return { t, sub };
+}
+
+/** 해지 — 정지 상태면 바로 끝내고, 그 외에는 결제한 기간까지 쓰고 다음 결제만 멈춘다 */
+async function aikimCancel(req: VercelRequest, res: VercelResponse) {
+  const got = await aikimLiveSub(req, res);
+  if (!got) return;
+  const { sub } = got;
+  const reason = String(req.body?.reason || '').trim().slice(0, 300) || null;
+  const now = new Date().toISOString();
+  if (sub.status === 'paused') {
+    const after = await aikimUpdate(sub.id, { status: 'canceled', canceled_at: now, next_billing_at: null, cancel_reason: reason });
+    await aikimNotify(after, 'cancel-now');
+    return res.status(200).json({ ok: true, canceledNow: true });
+  }
+  const after = await aikimUpdate(sub.id, { cancel_at_period_end: true, canceled_at: now, cancel_reason: reason });
+  await aikimNotify(after, 'cancel-scheduled');
+  return res.status(200).json({ ok: true, canceledNow: false, usableUntil: sub.current_period_end });
+}
+
+async function aikimResume(req: VercelRequest, res: VercelResponse) {
+  const got = await aikimLiveSub(req, res);
+  if (!got) return;
+  if (!got.sub.cancel_at_period_end) return res.status(400).json({ error: '해지 예약 상태가 아닙니다.' });
+  const after = await aikimUpdate(got.sub.id, { cancel_at_period_end: false, canceled_at: null, cancel_reason: null });
+  await aikimNotify(after, 'resume');
+  return res.status(200).json({ ok: true });
+}
+
+/** 요금제 변경 — 다음 결제일부터 바뀐다 (지금 기간은 이미 낸 요금제 그대로) */
+async function aikimChangePlan(req: VercelRequest, res: VercelResponse) {
+  const got = await aikimLiveSub(req, res);
+  if (!got) return;
+  const plan = req.body?.plan;
+  if (!isAikimPlan(plan)) return res.status(400).json({ error: '요금제를 골라 주세요.' });
+  const next = plan === got.sub.plan ? null : plan;
+  await aikimUpdate(got.sub.id, { next_plan: next });
+  return res.status(200).json({
+    ok: true, nextPlan: next,
+    message: next ? `${got.sub.next_billing_at ?? '다음 결제일'}부터 ${AIKIM_PLANS[plan].name} 요금제로 바뀝니다.` : '요금제 변경을 취소했습니다.',
+  });
+}
+
+/** 카드 변경 — 결제 실패·정지 상태면 새 카드로 바로 다시 결제한다 */
+async function aikimChangeCard(req: VercelRequest, res: VercelResponse) {
+  const got = await aikimLiveSub(req, res);
+  if (!got) return;
+  const { authKey, customerKey } = req.body ?? {};
+  if (!authKey || !customerKey) return res.status(400).json({ error: '카드 등록 정보가 없습니다.' });
+  const { billingKey, cardSummary } = await tossIssueBillingKey(String(authKey), String(customerKey));
+  const sub = await aikimUpdate(got.sub.id, {
+    billing_key_enc: encryptBillingKey(billingKey), customer_key: String(customerKey), card_summary: cardSummary,
+  });
+  if (sub && (sub.status === 'past_due' || sub.status === 'paused')) {
+    const due = await aikimUpdate(sub.id, { next_billing_at: kstToday() });
+    const r = await aikimCharge(due);
+    if (!r.ok) return res.status(402).json({ error: `카드는 변경됐지만 결제에 실패했습니다: ${r.failReason}` });
+    return res.status(200).json({ ok: true, reactivated: true, cardSummary });
+  }
+  return res.status(200).json({ ok: true, reactivated: false, cardSummary });
+}
+
+/** 환불 — 훈프로와 같은 규정 (src/lib/aikim.ts aikimRefundDecision) */
+async function aikimRefund(req: VercelRequest, res: VercelResponse) {
+  const got = await aikimLiveSub(req, res);
+  if (!got) return;
+  const { t, sub } = got;
+  const [{ data: refunded }, { data: payment }] = await Promise.all([
+    supabase.from('aikim_payments').select('id').eq('workspace_id', t.ws).in('status', ['refunded', 'partial_refund']).limit(1),
+    supabase.from('aikim_payments').select('*').eq('subscription_id', sub.id).eq('status', 'paid').gt('amount', 0)
+      .order('created_at', { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const approvedAt = payment ? (payment.approved_at ?? payment.created_at) : null;
+  const usedCount = approvedAt ? await aikimUsageSince(t.ws, new Date(approvedAt).toISOString()) : null;
+  const decision = aikimRefundDecision({ approvedAt, usedCount, alreadyRefunded: (refunded?.length ?? 0) > 0 });
+  if ('reason' in decision) return res.status(409).json({ error: decision.reason, useCancel: decision.useCancel });
+
+  // 자리를 먼저 잡는다 — 두 번 눌러 두 번 환불되지 않게
+  const prev = sub.status;
+  const claimed = await aikimUpdate(sub.id, { status: 'canceled' }, { status: prev });
+  if (!claimed) return res.status(409).json({ error: '환불 처리가 이미 진행 중입니다.' });
+  const cancel = await tossCancelPayment(payment.payment_key, '7일 이내 미사용 전액 환불', undefined, `aikim-refund:${payment.id}`);
+  if (!cancel.ok) {
+    await aikimUpdate(sub.id, { status: prev });
+    return res.status(502).json({ error: `환불 처리에 실패했습니다: ${cancel.message}` });
+  }
+  await supabase.from('aikim_payments').update({
+    status: 'refunded', refunded_amount: payment.amount, refunded_at: new Date().toISOString(),
+  }).eq('id', payment.id);
+  const now = new Date().toISOString();
+  const after = await aikimUpdate(sub.id, {
+    status: 'canceled', canceled_at: now, current_period_end: now, next_billing_at: null, cancel_at_period_end: false,
+  });
+  await aikimNotify(after, 'refund');
+  await sendEmail(t.email, '[AI 김선생] 환불 및 해지 완료', aikimEmail(
+    '환불 및 해지가 완료됐습니다',
+    `<p>AI 김선생 구독이 해지되고 <b style="color:#e8ecf5;">${won(payment.amount)}</b>이 환불됐습니다.</p>` +
+    `<p style="color:#8a92a6;">카드사 사정에 따라 환불 반영까지 3~7영업일이 걸릴 수 있습니다.</p>`),
+    { kind: 'aikim-refund-ok', ref: payment.order_id });
+  return res.status(200).json({ ok: true, refunded: payment.amount });
+}
+
+/** 정기 청구 1건 — 크론과 카드 변경이 쓴다. next_billing_at이 오늘 이전일 때만 */
+async function aikimCharge(sub: any): Promise<{ ok: boolean; failReason?: string }> {
+  if (!sub) return { ok: false, failReason: 'no-subscription' };
+  const planId = isAikimPlan(sub.next_plan) ? sub.next_plan : sub.plan;
+  if (!isAikimPlan(planId)) return { ok: false, failReason: 'bad-plan' };
+  const plan = AIKIM_PLANS[planId];
+
+  // 청구 전에 결제일을 내일로 밀어 자리를 잡는다 (중간에 함수가 죽어도 두 번 청구하지 않게)
+  const today = kstToday();
+  const { data: claimed } = await supabase.from('aikim_subscriptions')
+    .update({ next_billing_at: addDays(today, 1) })
+    .eq('id', sub.id).lte('next_billing_at', today).select('id');
+  if (!claimed || claimed.length === 0) return { ok: false, failReason: 'already-claimed' };
+
+  const { supply, vat, total: amount } = withVat(plan.price);
+  const orderId = newOrderId();
+  const orderName = `AI 김선생 ${plan.name} 구독`;
+  const result = await tossCharge(decryptBillingKey(sub.billing_key_enc), sub.customer_key, orderId, amount, orderName, sub.email, sub.name ?? '');
+  await supabase.from('aikim_payments').insert({
+    subscription_id: sub.id, workspace_id: sub.workspace_id, order_id: orderId, order_name: orderName, plan: planId,
+    amount, supply_amount: supply, vat_amount: vat, status: result.ok ? 'paid' : 'failed',
+    payment_key: result.paymentKey ?? null, fail_reason: result.failReason ?? null,
+    receipt_url: result.receiptUrl ?? null, approved_at: result.approvedAt ?? null,
+  });
+
+  if (result.ok) {
+    const next = addMonths(today, 1);
+    const after = await aikimUpdate(sub.id, {
+      status: 'active', fail_count: 0, plan: planId, next_plan: null,
+      current_period_start: new Date().toISOString(), current_period_end: `${next}T00:00:00+09:00`, next_billing_at: next,
+    });
+    await aikimNotify(after, 'renew');
+    await sendEmail(sub.email, `[AI 김선생] 결제 완료 — ${won(amount)}`, aikimEmail(
+      '결제가 완료됐습니다',
+      `<p>AI 김선생 ${plan.name} 요금제 <b style="color:#e8ecf5;">${won(amount)}</b> 결제가 완료됐습니다. 크레딧이 다시 채워졌습니다.</p>` +
+      `<p style="color:#b9c2d8;font-size:13px;">공급가액 ${won(supply)} + 부가세 ${won(vat)}</p>` +
+      `<p>다음 결제 예정일: <b style="color:#e8ecf5;">${next}</b></p>` +
+      (result.receiptUrl ? emailButton('영수증 보기', result.receiptUrl) : aikimButton('AI 김선생 열기'))),
+      { kind: 'aikim-payment-ok', ref: orderId });
+    await sendAdminSms(paymentSmsText('정기', sub.name ?? sub.email, amount, `AI김선생 ${plan.name}`));
+    return { ok: true };
+  }
+
+  await logSystemError('AI 김선생 결제', `정기결제가 실패했습니다: ${result.failReason ?? '사유 불명'}`, { severity: 'warn' });
+  const failCount = (sub.fail_count ?? 0) + 1;
+  if (failCount >= AIKIM_MAX_FAIL) {
+    const after = await aikimUpdate(sub.id, { status: 'paused', fail_count: failCount, next_billing_at: null });
+    await aikimNotify(after, 'paused');
+    await sendEmail(sub.email, '[AI 김선생] 구독이 정지됐습니다', aikimEmail(
+      '구독이 정지됐습니다',
+      `<p>결제가 ${AIKIM_MAX_FAIL}회 실패해 AI 김선생 구독이 정지되고 무료 요금제로 바뀌었습니다.</p>` +
+      `<p style="color:#8a92a6;">사유: ${result.failReason}</p>` +
+      `<p>만든 영상과 자료는 그대로 남아 있습니다. 카드를 다시 등록하면 바로 복구됩니다.</p>` +
+      aikimButton('카드 다시 등록하기')),
+      { kind: 'aikim-paused', ref: orderId });
+  } else {
+    const retry = addDays(today, AIKIM_RETRY_DAYS[failCount - 1] ?? 2);
+    const after = await aikimUpdate(sub.id, { status: 'past_due', fail_count: failCount, next_billing_at: retry });
+    await aikimNotify(after, 'past-due');
+    await sendEmail(sub.email, '[AI 김선생] 결제 실패 안내', aikimEmail(
+      '결제가 실패했습니다',
+      `<p>AI 김선생 ${plan.name} 요금제 결제가 실패했습니다.</p>` +
+      `<p style="color:#8a92a6;">사유: ${result.failReason}</p>` +
+      `<p><b style="color:#e8ecf5;">${retry}</b>에 다시 시도합니다. 그때까지는 지금 요금제로 계속 쓰실 수 있습니다. 카드 한도·유효기간을 확인하시거나 카드를 변경해 주세요.</p>` +
+      aikimButton('카드 변경하기')),
+      { kind: 'aikim-payment-fail', ref: orderId });
+  }
+  return { ok: false, failReason: result.failReason };
+}
+
+/** 매일 크론 — 결제 7일 전 고지, 결제일 청구, 해지 예약 종료, 못 알린 상태 다시 알리기 */
+async function chargeAikimDue(today: string): Promise<Record<string, number>> {
+  const out = { notified: 0, charged: 0, failed: 0, ended: 0, resynced: 0 };
+  if (!aikimSecret()) return out;
+
+  // 1) 결제 7일 전 고지 (약관). 이미 보낸 것은 email_log로 거른다
+  const { data: upcoming } = await supabase.from('aikim_subscriptions').select('*')
+    .in('status', ['active']).eq('cancel_at_period_end', false)
+    .gte('next_billing_at', today).lte('next_billing_at', addDays(today, 7));
+  for (const sub of upcoming ?? []) {
+    const ref = `${sub.workspace_id}:${sub.next_billing_at}`;
+    const { data: sent } = await supabase.from('email_log').select('id').eq('kind', 'aikim-billing-notice').eq('ref', ref).eq('ok', true).limit(1);
+    if (sent && sent.length > 0) continue;
+    const planId = isAikimPlan(sub.next_plan) ? sub.next_plan : sub.plan;
+    const c = withVat(AIKIM_PLANS[planId as 'lite' | 'pro']?.price ?? 0);
+    await sendEmail(sub.email, `[AI 김선생] ${sub.next_billing_at} 정기결제 예정 안내`, aikimEmail(
+      '정기결제 예정 안내',
+      `<p><b style="color:#e8ecf5;">${sub.next_billing_at}</b>에 AI 김선생 ${aikimPlanName(planId)} 요금제 ` +
+      `<b style="color:#e8ecf5;">${won(c.total)}</b>이 등록하신 카드(${sub.card_summary ?? ''})로 자동결제될 예정입니다.</p>` +
+      `<p style="color:#b9c2d8;font-size:13px;">공급가액 ${won(c.supply)} + 부가세 ${won(c.vat)} · 결제는 주식회사 오브원(hoonproai.com)이 처리합니다.</p>` +
+      `<p>결제를 원치 않으시면 그 전에 해지해 주세요. 해지해도 남은 기간까지는 그대로 이용할 수 있습니다.</p>` +
+      aikimButton('구독 관리 열기')),
+      { kind: 'aikim-billing-notice', ref });
+    out.notified++;
+  }
+
+  // 2) 결제일이 된 구독
+  const { data: due } = await supabase.from('aikim_subscriptions').select('*')
+    .in('status', ['active', 'past_due']).lte('next_billing_at', today);
+  for (const sub of due ?? []) {
+    try {
+      if (sub.cancel_at_period_end) {
+        const after = await aikimUpdate(sub.id, { status: 'canceled', next_billing_at: null });
+        await aikimNotify(after, 'ended');
+        out.ended++;
+        continue;
+      }
+      if (!sub.billing_key_enc) {
+        const after = await aikimUpdate(sub.id, { status: 'paused', next_billing_at: null });
+        await aikimNotify(after, 'paused');
+        continue;
+      }
+      const r = await aikimCharge(sub);
+      r.ok ? out.charged++ : out.failed++;
+    } catch (e: any) {
+      out.failed++;
+      const after = await aikimUpdate(sub.id, { status: 'paused', next_billing_at: null });
+      await aikimNotify(after, 'paused');
+      await logSystemError('AI 김선생 결제', '구독 청구 중 예외가 발생해 이 구독을 멈췄습니다', { detail: e?.message ?? String(e) });
+    }
+  }
+
+  // 3) 그동안 못 알린 상태 다시 알리기
+  const { data: unsynced } = await supabase.from('aikim_subscriptions').select('*')
+    .or('synced_at.is.null,sync_error.not.is.null').limit(50);
+  for (const sub of unsynced ?? []) {
+    if (await aikimNotify(sub, 'resync')) out.resynced++;
+  }
+  return out;
+}
+
+/** 관리자 — AI 김선생 구독·결제 현황. 훈프로 매출과 섞지 않고 따로 보여 준다 */
+export async function adminAikim(res: VercelResponse) {
+  const since30 = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const [{ data: subs }, { data: pays }, { data: pays30 }] = await Promise.all([
+    supabase.from('aikim_subscriptions')
+      .select('id, workspace_id, plan, next_plan, status, email, name, card_summary, current_period_end, next_billing_at, cancel_at_period_end, fail_count, synced_at, sync_error, created_at, updated_at')
+      .order('updated_at', { ascending: false }).limit(200),
+    supabase.from('aikim_payments')
+      .select('id, workspace_id, order_name, plan, amount, status, fail_reason, receipt_url, refunded_amount, approved_at, created_at')
+      .order('created_at', { ascending: false }).limit(100),
+    supabase.from('aikim_payments').select('amount, status, refunded_amount').gte('created_at', since30),
+  ]);
+  const rows = subs ?? [];
+  const live = rows.filter(s => s.status === 'active' || s.status === 'past_due');
+  const revenue30d = (pays30 ?? []).reduce((sum, p: any) =>
+    sum + (p.status === 'paid' || p.status === 'refunded' || p.status === 'partial_refund' ? Number(p.amount) - Number(p.refunded_amount ?? 0) : 0), 0);
+  return res.status(200).json({
+    configured: Boolean(aikimSecret()),
+    totals: {
+      subscribers: live.length,
+      lite: live.filter(s => s.plan === 'lite').length,
+      pro: live.filter(s => s.plan === 'pro').length,
+      cancelScheduled: live.filter(s => s.cancel_at_period_end).length,
+      unsynced: rows.filter(s => s.sync_error).length,
+      revenue30d,
+    },
+    subscriptions: rows,
+    payments: pays ?? [],
   });
 }
