@@ -1,0 +1,135 @@
+/*
+ * AI 김선생 결제 화면 전용 스타일 — 훈프로 사이트 안에 있지만 겉모양은 AI 김선생(aikim.app)과 같게 한다.
+ * 값은 AI 김선생 저장소(tubio) src/app/globals.css의 디자인 토큰을 그대로 옮긴 것이다. 그쪽이 바뀌면 여기도 맞춘다.
+ * 모든 이름이 .aikim 아래에만 걸려 있어 훈프로의 다른 화면에는 영향이 없다.
+ */
+.aikim {
+  --ak-navy: #102e40;
+  --ak-header: #fffef9;
+  --ak-canvas: #fffaf0;
+  --ak-surface: #ffffff;
+  --ak-subtle: #edf5f1;
+  --ak-line: #dbe5e1;
+  --ak-line-strong: #b6c9c2;
+  --ak-ink: #102e40;
+  --ak-muted: #49616d;
+  --ak-faint: #627681;
+  --ak-accent: #007461;
+  --ak-accent-hover: #005546;
+  --ak-accent-soft: #ddf5ec;
+  --ak-accent-line: #98d3c1;
+  --ak-on-accent: #ffffff;
+  --ak-ok: #1b7046;
+  --ak-ok-soft: #e3f3ea;
+  --ak-warn: #875608;
+  --ak-warn-soft: #fbf0d9;
+  --ak-danger: #b02e28;
+  --ak-danger-soft: #fbe7e5;
+  --ak-shadow-xs: 0 1px 2px rgb(16 46 64 / 0.05);
+  --ak-shadow-md: 0 2px 4px rgb(16 46 64 / 0.05), 0 6px 16px rgb(16 46 64 / 0.08);
+
+  color-scheme: light;
+  min-height: 100dvh;
+  background: var(--ak-canvas);
+  color: var(--ak-ink);
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  word-break: keep-all;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  .aikim {
+    --ak-header: #112b3a;
+    --ak-canvas: #0b1d29;
+    --ak-surface: #112b3a;
+    --ak-subtle: #193746;
+    --ak-line: #2e4956;
+    --ak-line-strong: #577580;
+    --ak-ink: #f1faf7;
+    --ak-muted: #b4cbd1;
+    --ak-faint: #93aeb7;
+    --ak-accent: #92e4ca;
+    --ak-accent-hover: #b8f5de;
+    --ak-accent-soft: #153f3e;
+    --ak-accent-line: #357569;
+    --ak-on-accent: #092b29;
+    --ak-ok: #6fd3a0;
+    --ak-ok-soft: #173326;
+    --ak-warn: #e9bd6a;
+    --ak-warn-soft: #3a2d12;
+    --ak-danger: #f29a94;
+    --ak-danger-soft: #3d1c1a;
+    --ak-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+    --ak-shadow-md: 0 2px 4px rgb(0 0 0 / 0.3), 0 6px 16px rgb(0 0 0 / 0.4);
+    color-scheme: dark;
+  }
+}
+
+.aikim :focus-visible { outline: 2px solid var(--ak-accent); outline-offset: 2px; }
+
+/* 머리 — AI 김선생 사이트 머리와 같은 모양 */
+.aikim .ak-header { background: var(--ak-header); border-bottom: 1px solid var(--ak-line); }
+.aikim .ak-brand { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 1.33rem; font-weight: 800; letter-spacing: -0.045em; color: var(--ak-ink); text-decoration: none; }
+
+/* 버튼 */
+.aikim .ak-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem;
+  min-height: 2.25rem; padding: 0.375rem 0.875rem;
+  border: 1px solid transparent; border-radius: 0.75rem;
+  font-size: 0.875rem; font-weight: 650; line-height: 1.25; text-align: center; text-decoration: none; white-space: nowrap;
+  cursor: pointer; transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.aikim .ak-btn:disabled { cursor: not-allowed; opacity: 0.5; }
+.aikim .ak-btn svg { flex-shrink: 0; width: 1rem; height: 1rem; }
+.aikim .ak-btn-lg { min-height: 2.75rem; padding: 0.625rem 1.25rem; font-size: 0.9375rem; }
+.aikim .ak-btn-hero { min-height: 3.25rem; padding: 0.75rem 1.25rem; font-size: 1rem; font-weight: 700; }
+.aikim .ak-btn-block { width: 100%; }
+.aikim .ak-btn-primary { background: var(--ak-accent); color: var(--ak-on-accent); box-shadow: var(--ak-shadow-xs); }
+.aikim .ak-btn-primary:hover:not(:disabled) { background: var(--ak-accent-hover); }
+.aikim .ak-btn-secondary { border-color: var(--ak-line-strong); background: var(--ak-surface); color: var(--ak-ink); box-shadow: var(--ak-shadow-xs); }
+.aikim .ak-btn-secondary:hover:not(:disabled) { background: var(--ak-subtle); }
+.aikim .ak-btn-ghost { background: transparent; color: var(--ak-muted); }
+.aikim .ak-btn-ghost:hover:not(:disabled) { background: var(--ak-subtle); color: var(--ak-ink); }
+.aikim .ak-btn-danger { border-color: color-mix(in srgb, var(--ak-danger) 40%, transparent); background: var(--ak-surface); color: var(--ak-danger); }
+.aikim .ak-btn-danger:hover:not(:disabled) { background: var(--ak-danger-soft); }
+
+/* 카드 */
+.aikim .ak-card { padding: 1.25rem; border: 1px solid var(--ak-line); border-radius: 1rem; background: var(--ak-surface); box-shadow: var(--ak-shadow-xs); }
+@media (min-width: 40rem) { .aikim .ak-card { padding: 1.5rem; } }
+.aikim .ak-tile { padding: 1rem; border-radius: 0.75rem; background: var(--ak-subtle); }
+
+/* 요금제 고르기 */
+.aikim .ak-plan {
+  display: block; width: 100%; padding: 1.125rem; text-align: left; cursor: pointer;
+  border: 1px solid var(--ak-line); border-radius: 1rem; background: var(--ak-surface); color: var(--ak-ink);
+  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+}
+.aikim .ak-plan:hover { border-color: var(--ak-line-strong); }
+.aikim .ak-plan[aria-pressed="true"] { border-color: var(--ak-accent); background: color-mix(in srgb, var(--ak-accent-soft) 45%, var(--ak-surface)); box-shadow: 0 0 0 1px var(--ak-accent); }
+
+/* 배지·안내 띠 */
+.aikim .ak-badge { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.125rem 0.5rem; border-radius: 9999px; background: var(--ak-subtle); color: var(--ak-muted); font-size: 0.75rem; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.aikim .ak-badge-accent { background: var(--ak-accent-soft); color: var(--ak-accent); }
+.aikim .ak-badge-ok { background: var(--ak-ok-soft); color: var(--ak-ok); }
+.aikim .ak-badge-warn { background: var(--ak-warn-soft); color: var(--ak-warn); }
+.aikim .ak-badge-danger { background: var(--ak-danger-soft); color: var(--ak-danger); }
+.aikim .ak-notice { padding: 0.75rem 1rem; border-radius: 0.75rem; background: var(--ak-subtle); color: var(--ak-ink); line-height: 1.55; }
+.aikim .ak-notice-ok { background: var(--ak-ok-soft); color: var(--ak-ok); }
+.aikim .ak-notice-warn { background: var(--ak-warn-soft); color: var(--ak-warn); }
+.aikim .ak-notice-danger { background: var(--ak-danger-soft); color: var(--ak-danger); }
+
+/* 글자 역할 */
+.aikim .ak-eyebrow { color: var(--ak-accent); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; }
+.aikim .ak-title { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.35; }
+.aikim .ak-h2 { font-size: 1.125rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.5; }
+.aikim .ak-stat { font-size: 1.875rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.022em; line-height: 1.2; }
+.aikim .ak-num { font-variant-numeric: tabular-nums; }
+.aikim .ak-muted { color: var(--ak-muted); }
+.aikim .ak-faint { color: var(--ak-faint); }
+.aikim .ak-accent { color: var(--ak-accent); }
+.aikim .ak-link { color: var(--ak-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.aikim .ak-link:hover { color: var(--ak-accent-hover); }
+.aikim .ak-divide > * + * { border-top: 1px solid var(--ak-line); }
+.aikim .ak-hr { border-top: 1px solid var(--ak-line); }
