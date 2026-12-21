@@ -26,6 +26,7 @@ import { WingProbe } from './components/WingProbe';
 import { AliSearchHost, openAliSearch } from './components/Sourcing/AliImageSearch';
 import { ExtInstallGuideHost } from './components/ExtInstallGuide';
 import React, { lazy, Suspense, useState, useEffect, type ReactNode } from 'react';
+import { isAikimBillingPage } from './lib/aikimBilling';
 import { createPortal } from 'react-dom';
 import { SourcingFinder } from './components/SourcingFinder';
 import { RankTracker } from './components/RankTracker';
@@ -59,6 +60,7 @@ import { fetchBillingStatus, type BillingStatus } from './lib/billing';
  */
 const AdminPanel = lazy(() => import('./components/Admin/AdminPanel').then(m => ({ default: m.AdminPanel })));
 const SubscriptionPage = lazy(() => import('./components/Billing/SubscriptionPage').then(m => ({ default: m.SubscriptionPage })));
+const AikimBilling = lazy(() => import('./components/Aikim/AikimBilling').then(m => ({ default: m.AikimBilling })));
 const AdAnalyzer = lazy(() => import('./components/Analyzer/AdAnalyzer').then(m => ({ default: m.AdAnalyzer })));
 const WorksLibrary = lazy(() => import('./components/Works/WorksLibrary').then(m => ({ default: m.WorksLibrary })));
 // 썸네일·상세페이지 제작. 둘이 합쳐 4,400줄이라 반드시 늦게 불러온다.
@@ -365,6 +367,11 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [user]);
+
+  // AI 김선생(aikim.app) 결제 화면 — 훈프로 로그인과 무관하게 연다. 신원은 AI 김선생이 서명한 표다
+  if (isAikimBillingPage()) {
+    return <Suspense fallback={null}><AikimBilling /></Suspense>;
+  }
 
   if (!user) {
     // AuthGate 내부에서 다크 테마 푸터를 렌더링

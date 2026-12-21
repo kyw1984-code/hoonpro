@@ -1654,3 +1654,59 @@ revoke all on free_grants from anon, authenticated;
 
 -- 무료 이용권 삭제(되돌리기)용 — 연장 전 다음 결제일. 이 칸이 생기기 전 기록은 일수만큼 당겨서 되돌린다
 alter table free_grants add column if not exists before_next_billing date;
+
+-- ── AI 김선생(aikim.app) 구독 — 결제는 훈프로가 받는다 (docs/tubio-billing-plan.md) ──
+-- AI 김선생은 회원·DB가 따로다. 구독은 AI 김선생 워크스페이스 단위라 훈프로 회원 표(subscriptions)에
+-- 넣을 수 없다 — 따로 둔다. 매출도 섞이지 않게 결제 기록을 따로 둔다.
+create table if not exists aikim_subscriptions (
+  id uuid default gen_random_uuid() primary key,
+  workspace_id text not null unique,     -- AI 김선생 워크스페이스 ID
+  plan text not null check (plan in ('lite', 'pro')),
+  next_plan text check (next_plan in ('lite', 'pro')),  -- 다음 결제부터 바꿀 요금제
+  status text not null check (status in ('active', 'past_due', 'paused', 'canceled')),
+  email text not null,                   -- 영수증·안내 메일 (AI 김선생 계정 이메일)
+  name text,
+  billing_key_enc text,                  -- 토스 빌링키 (AES-256-GCM, 훈프로와 같은 키)
+  customer_key text not null,
+  card_summary text,
+  current_period_start timestamptz,
+  current_period_end timestamptz,
+  next_billing_at date,
+  fail_count int not null default 0,
+  cancel_at_period_end boolean not null default false,
+  canceled_at timestamptz,
+  cancel_reason text,
+  -- AI 김선생에 마지막으로 상태를 알린 때. updated_at보다 이르면 아직 못 알린 변경이 있다 (크론이 다시 보낸다)
+  synced_at timestamptz,
+  sync_error text,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+create index if not exists idx_aikim_sub_next on aikim_subscriptions(next_billing_at)
+  where status in ('active', 'past_due');
+alter table aikim_subscriptions enable row level security;
+revoke all on aikim_subscriptions from anon, authenticated;
+
+create table if not exists aikim_payments (
+  id uuid default gen_random_uuid() primary key,
+  subscription_id uuid references aikim_subscriptions(id) on delete set null,
+  workspace_id text not null,
+  order_id text unique not null,
+  order_name text,
+  plan text,
+  amount int not null,                   -- 카드에 청구한 금액 (부가세 포함)
+  supply_amount int,
+  vat_amount int,
+  status text not null check (status in ('paid', 'failed', 'refunded', 'partial_refund')),
+  payment_key text,
+  fail_reason text,
+  receipt_url text,
+  approved_at timestamptz,
+  refunded_amount int,
+  refunded_at timestamptz,
+  created_at timestamptz default now()
+);
+create index if not exists idx_aikim_pay_ws on aikim_payments(workspace_id, created_at desc);
+create index if not exists idx_aikim_pay_created on aikim_payments(created_at desc);
+alter table aikim_payments enable row level security;
+revoke all on aikim_payments from anon, authenticated;

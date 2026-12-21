@@ -9,7 +9,7 @@ import { parseFooterLinks, validateFooterLinks } from '../src/lib/footerLinks.js
 import { toNodeHandler } from '../lib/mainplace/connector/adapters/vercel.js';
 import { createMainplaceConnector, SiteValidationError } from '../lib/mainplace/manifest.js';
 import type { MainplaceSources } from '../lib/mainplace/manifest.js';
-import { adminRevenue, adminStats } from './billing.js';
+import { adminAikim, adminRevenue, adminStats } from './billing.js';
 
 // 관리자 통합 엔드포인트 — Vercel 함수 개수 제한 대응으로 4개 함수를 action으로 통합
 //   action=users        (GET)      회원 목록 + 오늘 사용량
@@ -279,6 +279,7 @@ const mainplaceSources: MainplaceSources = {
   },
   billingStats: () => captureJson((res) => adminStats(res)),
   billingRevenue: () => captureJson((res) => adminRevenue(res)),
+  aikimTotals: async () => (await captureJson<{ totals: { subscribers: number; revenue30d: number } }>((res) => adminAikim(res))).totals,
   aiUsage: async (period) => (await captureJson((res) => handleStats(internalReq({ query: { period } }), res))).totals,
   // 회원 목록은 이 함수 밖으로 나가지 않는다. 세기만 한다.
   memberCounts: async () => {

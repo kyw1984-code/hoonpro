@@ -183,6 +183,8 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   const [grantNote, setGrantNote] = useState('');
   const [grantPreview, setGrantPreview] = useState<FreeGrantResult | null>(null);
   const [grants, setGrants] = useState<FreeGrantRow[] | null>(null);
+  // AI 김선생(aikim.app) 구독 — 결제는 여기서 받지만 훈프로 매출과 섞지 않고 따로 본다
+  const [aikim, setAikim] = useState<any | null>(null);
   const [grantsTableMissing, setGrantsTableMissing] = useState(false);
   /** 적용 내역을 이 쿠폰으로만 좁힌다 ('' = 전체) */
   const [redemptionCoupon, setRedemptionCoupon] = useState('');
@@ -245,6 +247,7 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
     }
   };
   useEffect(() => { loadGrants(); }, []);
+  useEffect(() => { callBilling('admin-aikim').then(setAikim).catch(() => setAikim({ error: true })); }, []);
 
   // 이용권 삭제 — 늘어난 기간을 되돌리고 기록을 지운다. 되돌릴 수 없으면 기록만 지울지 한 번 더 묻는다
   const deleteGrant = async (g: FreeGrantRow) => {
@@ -717,6 +720,91 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
           {smsBusy ? '보내는 중…' : '문자 테스트'}
         </button>
       </div>
+
+      {/* AI 김선생 구독 — 결제는 훈프로가 받는다 (docs/tubio-billing-plan.md) */}
+      {aikim && !aikim.error && (
+        <div>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <CreditCard className="h-5 w-5 text-accent" />
+            <h3 className="text-lg font-semibold text-ink">AI 김선생 구독</h3>
+            <span className="text-[12px] text-ink-3">aikim.app · 결제는 이 사이트에서 받고 훈프로 매출과 따로 집계</span>
+          </div>
+          {!aikim.configured && (
+            <p className="mb-3 rounded-control bg-caution-soft px-4 py-2.5 text-[12.5px] text-caution">
+              AIKIM_BILLING_SECRET 환경변수가 없어 AI 김선생 결제가 꺼져 있습니다.
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            {[
+              ['구독자', `${aikim.totals.subscribers}명`],
+              ['라이트 / 프로', `${aikim.totals.lite} / ${aikim.totals.pro}`],
+              ['해지 예약', `${aikim.totals.cancelScheduled}건`],
+              ['최근 30일 결제액', won(aikim.totals.revenue30d)],
+              ['AI 김선생 반영 실패', `${aikim.totals.unsynced}건`],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-card border border-line bg-paper p-3">
+                <p className="text-[11px] text-ink-3">{label}</p>
+                <p className={`mt-1 text-[16px] font-semibold tabular-nums ${label === 'AI 김선생 반영 실패' && aikim.totals.unsynced > 0 ? 'text-critical' : 'text-ink'}`}>{value}</p>
+              </div>
+            ))}
+          </div>
+          {aikim.subscriptions.length > 0 && (
+            <div className="mt-3 overflow-hidden rounded-card border border-line bg-paper">
+              <div className="max-h-[320px] overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 border-b border-line bg-paper-2">
+                    <tr>{['회원', '요금제', '상태', '카드', '다음 결제일', '반영'].map(h => (
+                      <th key={h} className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-ink-2">{h}</th>
+                    ))}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {aikim.subscriptions.map((s: any) => (
+                      <tr key={s.id}>
+                        <td className="whitespace-nowrap px-3 py-2"><p className="text-[12.5px] text-ink">{s.name ?? '-'}</p><p className="text-[11px] text-ink-3">{s.email}</p></td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12.5px] text-ink-2">{s.plan === 'pro' ? '프로' : '라이트'}{s.next_plan ? ` → ${s.next_plan === 'pro' ? '프로' : '라이트'}` : ''}</td>
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${SUB_STATUS[s.status]?.cls ?? ''}`}>{SUB_STATUS[s.status]?.text ?? s.status}</span>
+                          {s.cancel_at_period_end && <span className="ml-1 text-[11px] text-ink-3">해지 예약</span>}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12px] text-ink-2">{s.card_summary ?? '-'}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12px] tabular-nums text-ink-2">{s.next_billing_at ?? '-'}</td>
+                        <td className="max-w-[200px] truncate px-3 py-2 text-[12px]" title={s.sync_error ?? ''}>
+                          {s.sync_error ? <span className="text-critical">실패 — 크론이 다시 보냄</span> : <span className="text-ink-3">완료</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {aikim.payments.length > 0 && (
+            <div className="mt-3 overflow-hidden rounded-card border border-line bg-paper">
+              <div className="max-h-[260px] overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 border-b border-line bg-paper-2">
+                    <tr>{['일시', '내역', '금액', '상태'].map(h => (
+                      <th key={h} className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-ink-2">{h}</th>
+                    ))}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {aikim.payments.map((p: any) => (
+                      <tr key={p.id}>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12px] tabular-nums text-ink-2">{kstDateTime(p.approved_at ?? p.created_at)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12.5px] text-ink">{p.order_name}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12.5px] tabular-nums text-ink">{won(p.amount)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-[12px] text-ink-2">
+                          {p.status === 'paid' ? '결제' : p.status === 'refunded' ? '환불' : p.status === 'failed' ? `실패${p.fail_reason ? ` · ${p.fail_reason}` : ''}` : p.status}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 무료 이용권 부여 — 카드 없이 N일 이용하게 한다 (판단은 src/lib/freeGrant.ts) */}
       <div>
