@@ -279,7 +279,7 @@ const mainplaceSources: MainplaceSources = {
   },
   billingStats: () => captureJson((res) => adminStats(res)),
   billingRevenue: () => captureJson((res) => adminRevenue(res)),
-  aikimTotals: async () => (await captureJson<{ totals: { subscribers: number; revenue30d: number } }>((res) => adminAikim(res))).totals,
+  aikimTotals: async () => (await captureJson<{ totals: { subscribers: number; revenue30d: number; creditRevenue30d: number; creditGrantWaiting: number } }>((res) => adminAikim(res))).totals,
   aiUsage: async (period) => (await captureJson((res) => handleStats(internalReq({ query: { period } }), res))).totals,
   // 회원 목록은 이 함수 밖으로 나가지 않는다. 세기만 한다.
   memberCounts: async () => {

@@ -1710,3 +1710,47 @@ create index if not exists idx_aikim_pay_ws on aikim_payments(workspace_id, crea
 create index if not exists idx_aikim_pay_created on aikim_payments(created_at desc);
 alter table aikim_payments enable row level security;
 revoke all on aikim_payments from anon, authenticated;
+
+-- ── AI 김선생 추가 크레딧 주문 (한 번 결제하는 묶음, docs/tubio-billing-plan.md "추가 크레딧") ──
+-- 구독 결제 기록(aikim_payments)과 따로 둔다 — 주문마다 지급·환불 상태를 따로 따라가야 한다.
+-- 상태: pending(결제 전) → charging(결제 중) → paid(결제됨) → granted(지급됨)
+--       paid → grant_pending(지급 대기, 다시 보냄) / grant_failed(AI 김선생이 거절, 운영자 확인)
+--       → refunding(환불 중) → revoked(회수됨, 카드 취소 대기) → refunded(환불됨) / failed(결제 실패)
+create table if not exists aikim_credit_orders (
+  id uuid default gen_random_uuid() primary key,
+  order_id text unique not null,         -- 주문 번호. 토스 결제의 멱등 키이자 AI 김선생 지급의 중복 방지 키
+  workspace_id text not null,            -- AI 김선생 워크스페이스 ID
+  subscription_id uuid references aikim_subscriptions(id) on delete set null,
+  pack text not null check (pack in ('c100', 'c300')),
+  credits int not null,
+  amount int not null,                   -- 카드에 청구한 금액 (부가세 포함)
+  supply_amount int not null,
+  vat_amount int not null,
+  status text not null check (status in (
+    'pending', 'charging', 'failed', 'paid', 'grant_pending', 'granted', 'grant_failed',
+    'refunding', 'revoked', 'refunded')),
+  email text not null,                   -- 영수증·안내 메일 (AI 김선생 계정 이메일)
+  name text,
+  payment_key text,                      -- 토스 결제 키
+  receipt_url text,
+  fail_reason text,
+  paid_at timestamptz,                   -- 결제 시각 (환불 7일은 이 시각부터)
+  granted_at timestamptz,
+  grant_attempts int not null default 0,
+  grant_error text,                      -- 마지막 지급 알림이 실패한 이유
+  refund_from text,                      -- 환불을 시작하기 전 상태 (환불하지 못하면 되돌린다)
+  revoked_at timestamptz,                -- AI 김선생이 크레딧 회수를 확인한 때
+  refunded_at timestamptz,
+  refunded_amount int,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+-- 작업공간·묶음마다 결제 전 주문은 하나뿐 — 구매 확인 화면을 여러 번 열어도 같은 주문 번호를 쓴다
+create unique index if not exists uq_aikim_credit_pending on aikim_credit_orders(workspace_id, pack)
+  where status = 'pending';
+create index if not exists idx_aikim_credit_ws on aikim_credit_orders(workspace_id, created_at desc);
+create index if not exists idx_aikim_credit_open on aikim_credit_orders(updated_at)
+  where status in ('charging', 'paid', 'grant_pending', 'refunding', 'revoked');
+create index if not exists idx_aikim_credit_paid on aikim_credit_orders(paid_at desc);
+alter table aikim_credit_orders enable row level security;
+revoke all on aikim_credit_orders from anon, authenticated;

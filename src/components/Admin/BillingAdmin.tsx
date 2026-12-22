@@ -4,6 +4,7 @@ import { couponBenefitLabel } from '../../lib/coupon';
 import { isReferralNote } from '../../lib/referral';
 import { getToken } from '../../lib/auth';
 import { won } from '../../lib/coupang';
+import { AIKIM_CREDIT_STATUS_TEXT, type AikimCreditStatus } from '../../lib/aikim';
 
 // 관리자 — 구독 현황 / 쿠폰 관리 / 유료화 스위치
 
@@ -248,6 +249,19 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
   };
   useEffect(() => { loadGrants(); }, []);
   useEffect(() => { callBilling('admin-aikim').then(setAikim).catch(() => setAikim({ error: true })); }, []);
+  const [creditResending, setCreditResending] = useState<string | null>(null);
+  const resendCredit = async (order: string) => {
+    setCreditResending(order);
+    try {
+      const r = await callBilling('admin-aikim-credit-resend', { order });
+      showToast(r.ok ? '지급됐습니다.' : `아직 지급되지 않았습니다${r.error ? ` (${r.error})` : ''}`);
+      setAikim(await callBilling('admin-aikim'));
+    } catch (e: any) {
+      showToast(e?.message ?? '다시 보내지 못했습니다.');
+    } finally {
+      setCreditResending(null);
+    }
+  };
 
   // 이용권 삭제 — 늘어난 기간을 되돌리고 기록을 지운다. 되돌릴 수 없으면 기록만 지울지 한 번 더 묻는다
   const deleteGrant = async (g: FreeGrantRow) => {
@@ -773,6 +787,50 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
                         </td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {/* 추가 크레딧 주문 — 결제는 됐는데 지급이 안 된 것은 여기서 다시 보낸다 */}
+          {(aikim.creditOrders?.length ?? 0) > 0 && (
+            <div className="mt-3 overflow-hidden rounded-card border border-line bg-paper">
+              <p className="border-b border-line bg-paper-2 px-3 py-2 text-xs font-semibold text-ink-2">
+                추가 크레딧 주문 · 최근 30일 {won(aikim.totals.creditRevenue30d ?? 0)}
+                {(aikim.totals.creditGrantWaiting ?? 0) > 0 && <span className="ml-2 text-critical">지급 안 됨 {aikim.totals.creditGrantWaiting}건</span>}
+              </p>
+              <div className="max-h-[320px] overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 border-b border-line bg-paper-2">
+                    <tr>{['결제 일시', '회원', '묶음', '금액', '상태', '주문 번호', ''].map((h, i) => (
+                      <th key={i} className="whitespace-nowrap px-3 py-2 text-left text-xs font-semibold text-ink-2">{h}</th>
+                    ))}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {aikim.creditOrders.map((o: any) => {
+                      const waiting = ['paid', 'grant_pending', 'grant_failed'].includes(o.status);
+                      return (
+                        <tr key={o.order_id}>
+                          <td className="whitespace-nowrap px-3 py-2 text-[12px] tabular-nums text-ink-2">{kstDateTime(o.paid_at ?? o.created_at)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[11px] text-ink-3">{o.email}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[12.5px] text-ink">크레딧 {o.credits}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[12.5px] tabular-nums text-ink">{won(o.amount)}</td>
+                          <td className="max-w-[220px] px-3 py-2 text-[12px]" title={o.grant_error ?? ''}>
+                            <span className={waiting || o.status === 'revoked' ? 'text-critical' : 'text-ink-2'}>{AIKIM_CREDIT_STATUS_TEXT[o.status as AikimCreditStatus] ?? o.status}</span>
+                            {waiting && o.grant_error ? <span className="ml-1 text-[11px] text-ink-3">{o.grant_error} · {o.grant_attempts}회</span> : null}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-ink-3">{o.order_id}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right">
+                            {waiting && (
+                              <button type="button" disabled={creditResending === o.order_id} onClick={() => resendCredit(o.order_id)}
+                                className="rounded-control border border-line px-2 py-1 text-[11.5px] font-semibold text-ink-2 hover:bg-paper-2 disabled:opacity-50">
+                                {creditResending === o.order_id ? '보내는 중…' : '지급 다시 보내기'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

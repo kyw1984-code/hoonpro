@@ -80,7 +80,7 @@ export interface MainplaceSources {
   /** 최근 30일 무료 이용권 부여 건수 (api/billing.ts admin-free-grants의 기록 표 free_grants를 센다) */
   freeGrants30(): Promise<number>;
   /** AI 김선생(aikim.app) 구독 합계 (api/billing.ts adminAikim 응답의 totals) */
-  aikimTotals(): Promise<{ subscribers: number; revenue30d: number }>;
+  aikimTotals(): Promise<{ subscribers: number; revenue30d: number; creditRevenue30d?: number; creditGrantWaiting?: number }>;
   billingStats(): Promise<BillingStats>;
   billingRevenue(): Promise<BillingRevenue>;
   aiUsage(period: AiUsagePeriod): Promise<AiUsageTotals>;
@@ -123,6 +123,8 @@ export const MAINPLACE_MANIFEST = {
     { key: 'free_grants_30d', label: '최근 30일 무료 이용권 부여', unit: '건', description: '관리자가 카드 없이 준 이용권 (구독 관리 > 무료 이용권 부여)' },
     { key: 'aikim_subscribers', label: 'AI 김선생 구독자', unit: '명', description: '결제는 훈프로가 받는 AI 김선생(aikim.app) 유료 구독 — 이용 중 + 결제 재시도 중' },
     { key: 'aikim_revenue_30d', label: 'AI 김선생 최근 30일 결제액', unit: 'KRW', description: '부가세 포함, 환불 뺀 금액. 훈프로 매출과 따로 센다' },
+    { key: 'aikim_credit_revenue_30d', label: 'AI 김선생 추가 크레딧 최근 30일 결제액', unit: 'KRW', description: '한 번 결제하는 추가 크레딧 묶음. 부가세 포함, 환불 뺀 금액. 구독 결제액과 따로 센다' },
+    { key: 'aikim_credit_grant_waiting', label: 'AI 김선생 추가 크레딧 지급 안 됨', unit: '건', description: '결제는 됐는데 AI 김선생에 지급되지 않은 주문 (지급 대기 + 지급 거절). 0이 정상' },
     { key: 'members', label: '회원 수', unit: '명' },
     { key: 'ai_calls', label: 'AI·외부 API 호출', unit: '건', description: '요청한 기간(오늘 / 7일 / 30일)의 호출 수' },
     { key: 'ai_cost_usd', label: 'AI·외부 API 비용', unit: 'USD', description: '요청한 기간(오늘 / 7일 / 30일)의 변동비' },
@@ -324,6 +326,8 @@ export function createMainplaceConnector(src: MainplaceSources, config?: Partial
         { key: 'free_grants_30d', value: num(freeGrants) },
         { key: 'aikim_subscribers', value: num(aikim?.subscribers) },
         { key: 'aikim_revenue_30d', value: num(aikim?.revenue30d) },
+        { key: 'aikim_credit_revenue_30d', value: num(aikim?.creditRevenue30d) },
+        { key: 'aikim_credit_grant_waiting', value: num(aikim?.creditGrantWaiting) },
         { key: 'members', value: num(members?.total) },
         { key: 'ai_calls', value: num(ai?.calls) },
         { key: 'ai_cost_usd', value: ai && num(ai.costUsd) !== null ? Math.round(ai.costUsd * 100) / 100 : null },

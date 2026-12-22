@@ -16,7 +16,7 @@ test('요금: 부가세 별도 — 카드에는 라이트 16,390원, 프로 42,9
 test('표: 서명한 그대로 읽힌다', async () => {
   const token = await signAikimTicket({ ws: WS, purpose: 'checkout', plan: 'pro', email: 'a@b.co', name: '김', ret: 'https://aikim.app/app/settings' }, SECRET);
   const t = await verifyAikimTicket(token, SECRET);
-  assert.deepEqual(t, { ws: WS, purpose: 'checkout', plan: 'pro', email: 'a@b.co', name: '김', ret: 'https://aikim.app/app/settings' });
+  assert.deepEqual(t, { ws: WS, purpose: 'checkout', plan: 'pro', pack: null, email: 'a@b.co', name: '김', ret: 'https://aikim.app/app/settings' });
 });
 
 test('표: 다른 비밀값·만료·반대 방향 서명은 통과하지 못한다', async () => {

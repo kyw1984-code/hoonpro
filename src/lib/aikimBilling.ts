@@ -6,7 +6,7 @@
  * 화면 공유에 남지 않게. 토스 카드 등록 페이지를 다녀오는 동안에도 sessionStorage에서 꺼내 쓴다.
  */
 import { loadTossSdk } from './billing';
-import type { AikimPlanId } from './aikim';
+import type { AikimCreditStatus, AikimPackId, AikimPlanId } from './aikim';
 
 export const AIKIM_QUERY = 'aikim';
 const RETURN_QUERY = 'aikim-billing';
@@ -90,8 +90,12 @@ export async function aikimCall<T>(action: string, ticket: string, body?: Record
 }
 
 export interface AikimInfo {
-  ticket: { purpose: 'checkout' | 'manage'; plan: AikimPlanId | null; email: string; returnUrl: string };
+  ticket: { purpose: 'checkout' | 'manage' | 'credits'; plan: AikimPlanId | null; pack: AikimPackId | null; email: string; returnUrl: string };
   plans: { id: AikimPlanId; name: string; price: number; credits: number; chargedPrice: number; vat: number }[];
+  packs: { id: AikimPackId; name: string; price: number; credits: number; chargedPrice: number; vat: number }[];
+  /** 유료 요금제 이용 중(이용 중·결제 재시도 중)이라 추가 크레딧을 살 수 있는가 */
+  canBuyCredits: boolean;
+  creditOrders: AikimCreditOrderView[];
   subscription: {
     status: 'active' | 'past_due' | 'paused' | 'canceled';
     plan: AikimPlanId; nextPlan: AikimPlanId | null; cardSummary: string | null;
@@ -99,4 +103,16 @@ export interface AikimInfo {
   } | null;
   payments: { order_name: string; amount: number; status: string; fail_reason: string | null; receipt_url: string | null; approved_at: string | null; refunded_amount: number | null; created_at: string }[];
   tossReady: boolean;
+}
+
+export interface AikimCreditOrderView {
+  order: string; pack: AikimPackId; name: string; credits: number; amount: number; status: AikimCreditStatus;
+  paidAt: string | null; receiptUrl: string | null; createdAt: string; refundable: boolean;
+}
+
+/** 구매 확인 화면에 보여 줄 주문 — 주문 번호는 서버가 먼저 만든다. [결제]는 이 번호로만 한다 */
+export interface AikimCreditQuote {
+  order: string; pack: AikimPackId; name: string; credits: number;
+  supply: number; vat: number; amount: number; cardSummary: string | null;
+  validText: string; refundText: string;
 }
