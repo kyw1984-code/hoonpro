@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, AlertTriangle, CalendarClock, Receipt, ArrowLeft, CreditCard, Check, ShieldCheck } from 'lucide-react';
-import { AIKIM_NAME, AIKIM_PLANS, AIKIM_SITE, type AikimPlanId } from '../../lib/aikim';
-import { aikimCall, consumeAikimReturn, startAikimCard, takeTicket, type AikimInfo } from '../../lib/aikimBilling';
+import { Loader2, AlertTriangle, CalendarClock, Receipt, ArrowLeft, CreditCard, Check, ShieldCheck, Coins } from 'lucide-react';
+import {
+  AIKIM_NAME, AIKIM_PLANS, AIKIM_SITE, AIKIM_CREDIT_PACKS, AIKIM_CREDIT_NEED_PLAN, AIKIM_CREDIT_REFUND_TEXT, AIKIM_CREDIT_STATUS_TEXT,
+  AIKIM_CREDIT_VALID_TEXT, type AikimPackId, type AikimPlanId,
+} from '../../lib/aikim';
+import {
+  aikimCall, consumeAikimReturn, startAikimCard, takeTicket,
+  type AikimCreditOrderView, type AikimCreditQuote, type AikimInfo,
+} from '../../lib/aikimBilling';
 import { withVat } from '../../lib/vat';
 import './aikim.css';
 
@@ -34,7 +40,20 @@ const POLICY = [
   '표시 금액은 부가세 별도이며, 카드에는 부가세를 더한 금액이 결제됩니다.',
   '매월 같은 날 자동결제되며, 결제 7일 전에 이메일로 미리 알려 드립니다.',
   '결제 후 7일 이내에 한 번도 사용하지 않으셨다면 전액 환불됩니다(계정당 1회). 그 뒤에는 환불되지 않고, 해지하면 결제한 기간까지 이용한 뒤 다음 결제가 멈춥니다.',
+  `추가 크레딧은 유료 요금제 이용 중에만 살 수 있고 ${AIKIM_CREDIT_VALID_TEXT} 동안 쓸 수 있습니다. ${AIKIM_CREDIT_REFUND_TEXT}`,
 ];
+
+/** 주문 상태 — 회원에게 보여 주는 말 (지급 거절은 운영자가 확인 중인 상태로 보인다) */
+const CREDIT_STATUS: Record<string, { text: string; cls: string }> = {
+  charging: { text: AIKIM_CREDIT_STATUS_TEXT.charging, cls: 'ak-badge-warn' },
+  paid: { text: AIKIM_CREDIT_STATUS_TEXT.grant_pending, cls: 'ak-badge-warn' },
+  grant_pending: { text: AIKIM_CREDIT_STATUS_TEXT.grant_pending, cls: 'ak-badge-warn' },
+  grant_failed: { text: '지급 확인 중', cls: 'ak-badge-warn' },
+  granted: { text: AIKIM_CREDIT_STATUS_TEXT.granted, cls: 'ak-badge-ok' },
+  refunding: { text: AIKIM_CREDIT_STATUS_TEXT.refunding, cls: 'ak-badge-warn' },
+  revoked: { text: AIKIM_CREDIT_STATUS_TEXT.revoked, cls: 'ak-badge-warn' },
+  refunded: { text: AIKIM_CREDIT_STATUS_TEXT.refunded, cls: '' },
+};
 
 const SETTINGS_URL = `${AIKIM_SITE}/app/settings?section=account`;
 
@@ -111,8 +130,165 @@ function PublicInfo() {
           </div>
         ))}
       </div>
+      <p className="ak-h2 mt-8">추가 크레딧</p>
+      <p className="mt-1 text-sm ak-muted">그 달 크레딧이 모자랄 때 한 번 결제로 더 삽니다. 유료 요금제 이용 중에만 살 수 있고 {AIKIM_CREDIT_VALID_TEXT} 동안 쓸 수 있습니다.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {Object.values(AIKIM_CREDIT_PACKS).map(p => (
+          <div key={p.id} className="ak-card">
+            <p className="font-semibold ak-num">크레딧 {p.credits.toLocaleString('ko-KR')}</p>
+            <p className="mt-2 flex items-baseline gap-1"><span className="ak-stat">{won(p.price)}</span></p>
+            <p className="mt-1 text-xs ak-faint">부가세 별도 · 실제 결제 {won(withVat(p.price).total)}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs ak-faint">{AIKIM_CREDIT_REFUND_TEXT}</p>
       <a href={SETTINGS_URL} className="ak-btn ak-btn-primary ak-btn-hero ak-btn-block mt-6">{AIKIM_NAME}에서 신청하기</a>
     </Shell>
+  );
+}
+
+/**
+ * 추가 크레딧 구매 확인 — 구독에 등록된 카드로 한 번 결제한다.
+ * 화면을 열 때 서버가 주문 번호를 먼저 만들고, [결제]는 그 번호로만 한다 — 두 번 눌러도 한 번 결제된다.
+ */
+function CreditsBuy({ ticket, info, onChanged, onExpired, onManage }: {
+  ticket: string; info: AikimInfo; onChanged: () => void; onExpired: () => void; onManage: () => void;
+}) {
+  const [pack, setPack] = useState<AikimPackId>(info.ticket.pack ?? 'c100');
+  const [quote, setQuote] = useState<AikimCreditQuote | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ granted: boolean; credits: number; amount: number; receiptUrl: string | null } | null>(null);
+
+  useEffect(() => {
+    if (done) return;
+    let alive = true;
+    setQuote(null);
+    aikimCall<AikimCreditQuote>('aikim-credits-order', ticket, { pack })
+      .then(q => { if (alive) setQuote(q); })
+      .catch((e: any) => {
+        if (!alive) return;
+        if (e?.data?.expired) onExpired();
+        else setError(e?.message ?? '주문을 만들지 못했습니다.');
+      });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pack, attempt, done]);
+
+  const pay = async () => {
+    if (!quote || busy) return;
+    setBusy(true); setError(null);
+    try {
+      setDone(await aikimCall<{ granted: boolean; credits: number; amount: number; receiptUrl: string | null }>('aikim-credits-pay', ticket, { order: quote.order }));
+    } catch (e: any) {
+      if (e?.data?.expired) onExpired();
+      setError(e?.message ?? '결제하지 못했습니다.');
+      // 실패로 닫힌 주문은 다시 쓸 수 없다 — 새 주문 번호를 받는다. 결과를 모를 때는 받지 않는다(중복 결제 방지)
+      if (e?.data?.code === 'failed') setAttempt(n => n + 1);
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+
+  if (done) {
+    return (
+      <div className="ak-card">
+        <p className="flex items-center gap-1.5 ak-h2"><Check className="h-5 w-5 ak-accent" />결제가 완료됐습니다</p>
+        <p className="mt-1.5 ak-muted">
+          크레딧 <b className="font-semibold ak-num" style={{ color: 'var(--ak-ink)' }}>{done.credits.toLocaleString('ko-KR')}</b>
+          {done.granted ? `이 지급됐습니다. ${AIKIM_NAME}으로 돌아가면 바로 쓰실 수 있습니다.` : `을 결제했습니다(${won(done.amount)}). ${AIKIM_NAME}에 반영되기까지 잠시 걸릴 수 있습니다.`}
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <a href={info.ticket.returnUrl} className="ak-btn ak-btn-primary ak-btn-lg">{AIKIM_NAME}으로 돌아가기</a>
+          {done.receiptUrl && <a href={done.receiptUrl} target="_blank" rel="noreferrer" className="ak-btn ak-btn-secondary ak-btn-lg">영수증 보기</a>}
+        </div>
+      </div>
+    );
+  }
+
+  const chosen = info.packs.find(p => p.id === pack) ?? info.packs[0];
+  const rows: [string, string][] = [
+    ['묶음', chosen.name],
+    ['크레딧', `${chosen.credits.toLocaleString('ko-KR')}`],
+    ['공급가', won(chosen.price)],
+    ['부가세', won(chosen.vat)],
+    ['유효기간', AIKIM_CREDIT_VALID_TEXT],
+    ['결제 카드', quote?.cardSummary ?? info.subscription?.cardSummary ?? '구독에 등록한 카드'],
+  ];
+  return (
+    <>
+      <p className="ak-eyebrow">추가 크레딧</p>
+      <h1 className="ak-title mt-1">추가 크레딧 구매</h1>
+      <p className="mt-1.5 ak-muted"><b className="font-semibold" style={{ color: 'var(--ak-ink)' }}>{info.ticket.email}</b> 계정에 지급됩니다. 그 달 요금제 크레딧을 먼저 쓰고, 모자랄 때 추가 크레딧을 씁니다.</p>
+
+      <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        {info.packs.map(p => (
+          <button key={p.id} type="button" onClick={() => { setPack(p.id); setError(null); }} disabled={busy} aria-pressed={pack === p.id} className="ak-plan">
+            <span className="flex items-center justify-between gap-2">
+              <span className="ak-h2 ak-num">크레딧 {p.credits.toLocaleString('ko-KR')}</span>
+              {pack === p.id ? <span className="ak-badge ak-badge-accent"><Check className="h-3 w-3" />선택됨</span> : null}
+            </span>
+            <span className="mt-2 flex items-baseline gap-1"><span className="ak-stat">{won(p.price)}</span></span>
+            <span className="mt-1 block text-xs ak-faint">부가세 별도 · 실제 결제 {won(p.chargedPrice)}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="ak-card mt-4">
+        <p className="font-semibold">구매 내용 확인</p>
+        <dl className="ak-divide mt-2 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex items-center justify-between gap-3 py-2">
+              <dt className="ak-muted">{k}</dt><dd className="ak-num text-right">{v}</dd>
+            </div>
+          ))}
+          <div className="flex items-center justify-between gap-3 py-2.5">
+            <dt className="font-semibold">결제 금액 <span className="font-normal ak-muted">(부가세 포함)</span></dt>
+            <dd className="ak-stat">{won(chosen.chargedPrice)}</dd>
+          </div>
+        </dl>
+        <p className="mt-2 text-xs ak-faint">환불: {AIKIM_CREDIT_REFUND_TEXT}</p>
+      </div>
+
+      {error && <p role="alert" className="ak-notice ak-notice-danger mt-4">{error}</p>}
+      <button type="button" onClick={pay} disabled={busy || !quote || !info.tossReady} className="ak-btn ak-btn-primary ak-btn-hero ak-btn-block mt-5">
+        {busy || (!quote && !error) ? <Loader2 className="animate-spin" /> : <CreditCard />}
+        {busy ? '결제 중...' : `등록된 카드로 결제 · ${won(chosen.chargedPrice)}`}
+      </button>
+      <p className="mt-2 text-center text-xs ak-faint">[결제]를 누르면 위 카드로 한 번 결제됩니다. 자동으로 다시 결제되지 않습니다.</p>
+      {busy && <p className="mt-2 flex items-center justify-center gap-1.5 text-xs ak-muted"><Loader2 className="h-3.5 w-3.5 animate-spin" />처리 중입니다. 창을 닫지 마세요.</p>}
+      <p className="mt-4 text-center text-sm"><button type="button" onClick={onManage} disabled={busy} className="ak-link">구독·카드 관리 보기</button></p>
+    </>
+  );
+}
+
+/** 추가 크레딧 주문 목록 — 주문마다 환불(결제 후 7일 이내, 하나도 쓰지 않았을 때) */
+function CreditOrders({ orders, busy, onRefund }: { orders: AikimCreditOrderView[]; busy: boolean; onRefund: (o: AikimCreditOrderView) => void }) {
+  if (orders.length === 0) return null;
+  return (
+    <div className="ak-card mt-4">
+      <p className="mb-2 flex items-center gap-1.5 font-semibold"><Coins className="h-4 w-4" />추가 크레딧</p>
+      <ul className="ak-divide">
+        {orders.map(o => (
+          <li key={o.order} className="flex items-center justify-between gap-3 py-2.5">
+            <div className="min-w-0">
+              <p className="ak-num">{o.name} <span className={`ak-badge ${CREDIT_STATUS[o.status]?.cls ?? ''}`}>{CREDIT_STATUS[o.status]?.text ?? o.status}</span></p>
+              <p className="text-xs ak-faint">
+                {fmtDate(o.paidAt ?? o.createdAt)}
+                {o.receiptUrl ? <> · <a className="ak-link" href={o.receiptUrl} target="_blank" rel="noreferrer">영수증</a></> : null}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <p className={`ak-num font-semibold ${o.status === 'refunded' ? 'ak-faint' : ''}`}>{won(o.amount)}</p>
+              {o.refundable && <button type="button" disabled={busy} onClick={() => onRefund(o)} className="ak-btn ak-btn-danger">환불</button>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs ak-faint">{AIKIM_CREDIT_REFUND_TEXT}</p>
+    </div>
   );
 }
 
@@ -124,6 +300,8 @@ export function AikimBilling() {
   const [expired, setExpired] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: 'error' | 'success' } | null>(null);
   const [plan, setPlan] = useState<AikimPlanId>('lite');
+  // 추가 크레딧 표로 들어왔어도 [구독·카드 관리 보기]를 누르면 관리 화면을 본다
+  const [manage, setManage] = useState(false);
 
   const load = async () => {
     if (!ticket) return;
@@ -207,6 +385,8 @@ export function AikimBilling() {
   const sub = info.subscription;
   const live = sub && sub.status !== 'canceled';
   const chosen = info.plans.find(p => p.id === plan) ?? info.plans[0];
+  const wantsCredits = info.ticket.purpose === 'credits';
+  const buying = wantsCredits && info.canBuyCredits && !manage;
 
   return (
     <Shell returnUrl={info.ticket.returnUrl}>
@@ -214,7 +394,15 @@ export function AikimBilling() {
         <p role={message.type === 'error' ? 'alert' : 'status'} className={`ak-notice mb-5 ${message.type === 'error' ? 'ak-notice-danger' : 'ak-notice-ok'}`}>{message.text}</p>
       )}
 
-      {!live ? (
+      {wantsCredits && !info.canBuyCredits && (
+        <p role="alert" className="ak-notice ak-notice-warn mb-5 flex items-start gap-2">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />추가 크레딧은 {AIKIM_CREDIT_NEED_PLAN} 결제하지 않았습니다.
+        </p>
+      )}
+
+      {buying ? (
+        <CreditsBuy ticket={ticket} info={info} onChanged={load} onExpired={() => setExpired(true)} onManage={() => setManage(true)} />
+      ) : !live ? (
         <>
           <p className="ak-eyebrow">요금제 신청</p>
           <h1 className="ak-title mt-1">{AIKIM_NAME} 구독 시작</h1>
@@ -324,6 +512,13 @@ export function AikimBilling() {
           </div>
         </>
       )}
+
+      <CreditOrders orders={info.creditOrders ?? []} busy={busy}
+        onRefund={o => {
+          if (window.confirm(`${o.name} 결제를 환불할까요?\n\n${AIKIM_CREDIT_REFUND_TEXT}\n환불하면 이 묶음의 크레딧이 회수됩니다.`)) {
+            act(() => aikimCall<{ refunded: number }>('aikim-credits-refund', ticket, { order: o.order }), r => `${won(r.refunded)} 환불을 마쳤습니다. 이 묶음의 크레딧은 회수됐습니다.`);
+          }
+        }} />
 
       {info.payments.length > 0 && (
         <div className="ak-card mt-4">

@@ -5,8 +5,16 @@ import { isOwnReferral, referralNote, referrerIdFromNote } from '../src/lib/refe
 import { applyDiscounts, trialDaysOf, referralRewardAmount, stillDiscounted, LIVE_COUPON_STATUSES, planExistingRedeem, couponBenefitLabel } from '../src/lib/coupon.js';
 import { parseLimits } from '../src/lib/featureLimits.js';
 import { planFreeGrant, planFreeGrantRevoke } from '../src/lib/freeGrant.js';
-import { AIKIM_PLANS, AIKIM_SITE, AIKIM_RETRY_DAYS, AIKIM_MAX_FAIL, aikimAccess, aikimRefundDecision, isAikimPlan } from '../src/lib/aikim.js';
-import { verifyAikimTicket, signAikimNotice, type AikimTicket } from '../src/lib/aikimToken.js';
+import {
+  AIKIM_PLANS, AIKIM_SITE, AIKIM_RETRY_DAYS, AIKIM_MAX_FAIL, aikimAccess, aikimRefundDecision, isAikimPlan,
+  AIKIM_CREDIT_PACKS, AIKIM_CREDIT_NEED_PLAN, AIKIM_CREDIT_REFUND_TEXT, AIKIM_CREDIT_VALID_TEXT,
+  aikimCanBuyCredits, aikimCreditRefundDecision, isAikimPack, type AikimPackId, type AikimReply,
+} from '../src/lib/aikim.js';
+import { verifyAikimTicket, signAikimNotice, type AikimNotice, type AikimTicket } from '../src/lib/aikimToken.js';
+import {
+  deliverCreditOrder, payCreditOrder, refundCreditOrder, resumeCreditRefund, settleCreditCharge,
+  type CreditDeps, type CreditOrder,
+} from '../src/lib/aikimCreditFlow.js';
 import { withVat } from '../src/lib/vat.js';
 import { runCron } from '../src/lib/cronHeartbeat.js';
 import { emailFrom } from '../src/lib/emailFrom.js';
@@ -31,6 +39,7 @@ const wrapEmail = (heading: string, bodyHtml: string) =>
 //   webhook          토스 결제 상태 변경 수신 (paymentKey 재조회로 검증)
 //   charge-due       크론 — 결제일 청구 + D+1/D+3 재시도 + 7일 전 사전 고지
 //   aikim-*          AI 김선생(aikim.app) 구독 — 결제 화면은 훈프로, 이용권은 AI 김선생 (로그인 대신 서명된 표)
+//   aikim-credits-*  AI 김선생 추가 크레딧 — 주문 만들기(order) / 등록 카드로 한 번 결제(pay) / 주문별 환불(refund)
 //   admin-*          관리자 — 쿠폰 관리 · 적용 내역 / 무료 이용권 부여 / 구독 현황
 
 const supabase = createClient(
@@ -452,6 +461,8 @@ async function tossIssueBillingKey(authKey: string, customerKey: string) {
 
 interface ChargeResult {
   ok: boolean;
+  /** 결제가 됐는지 알 수 없다 (연결 실패·토스 5xx). 기존 구독 결제는 이 값을 보지 않는다 */
+  uncertain?: boolean;
   paymentKey?: string;
   receiptUrl?: string;
   approvedAt?: string;
@@ -474,7 +485,7 @@ async function tossCharge(
       body: JSON.stringify({ customerKey, amount, orderId, orderName, customerEmail, customerName, taxFreeAmount: 0 }),
     });
     const data: any = await res.json();
-    if (!res.ok) return { ok: false, failReason: data?.message || `결제 실패 (${data?.code || res.status})` };
+    if (!res.ok) return { ok: false, uncertain: res.status >= 500, failReason: data?.message || `결제 실패 (${data?.code || res.status})` };
     return {
       ok: true,
       paymentKey: data.paymentKey,
@@ -482,7 +493,7 @@ async function tossCharge(
       approvedAt: data.approvedAt,
     };
   } catch (e: any) {
-    return { ok: false, failReason: e?.message || '결제 요청 중 오류가 발생했습니다.' };
+    return { ok: false, uncertain: true, failReason: e?.message || '결제 요청 중 오류가 발생했습니다.' };
   }
 }
 
@@ -669,6 +680,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (action === 'aikim-change-plan') return await aikimChangePlan(req, res);
       if (action === 'aikim-change-card') return await aikimChangeCard(req, res);
       if (action === 'aikim-refund') return await aikimRefund(req, res);
+      if (action === 'aikim-credits-order') return await aikimCreditsOrder(req, res);
+      if (action === 'aikim-credits-pay') return await aikimCreditsPay(req, res);
+      if (action === 'aikim-credits-refund') return await aikimCreditsRefund(req, res);
       return res.status(400).json({ error: '잘못된 요청입니다.' });
     }
 
@@ -697,6 +711,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (action === 'admin-free-grant') return await adminFreeGrant(user, req, res);
       if (action === 'admin-free-grants') return await adminFreeGrants(res);
       if (action === 'admin-aikim') return await adminAikim(res);
+      if (action === 'admin-aikim-credit-resend') return await adminAikimCreditResend(req, res);
       if (action === 'admin-free-grant-delete') return await adminFreeGrantDelete(req, res);
       if (action === 'admin-coupon-create') return await adminCouponCreate(req, res);
       if (action === 'admin-coupon-update') return await adminCouponUpdate(req, res);
@@ -2510,8 +2525,11 @@ async function aikimInfo(req: VercelRequest, res: VercelResponse) {
     .select('order_name, amount, supply_amount, vat_amount, status, fail_reason, receipt_url, approved_at, refunded_amount, created_at')
     .eq('workspace_id', t.ws).order('created_at', { ascending: false }).limit(12);
   return res.status(200).json({
-    ticket: { purpose: t.purpose, plan: t.plan, email: t.email, returnUrl: t.ret },
+    ticket: { purpose: t.purpose, plan: t.plan, pack: t.pack, email: t.email, returnUrl: t.ret },
     plans: Object.values(AIKIM_PLANS).map(p => ({ ...p, chargedPrice: withVat(p.price).total, vat: withVat(p.price).vat })),
+    packs: Object.values(AIKIM_CREDIT_PACKS).map(p => ({ ...p, chargedPrice: withVat(p.price).total, vat: withVat(p.price).vat })),
+    canBuyCredits: aikimCanBuyCredits(sub),
+    creditOrders: await aikimCreditOrdersView(t.ws),
     subscription: aikimSubView(sub),
     payments: pays ?? [],
     tossReady: Boolean(process.env.TOSS_SECRET_KEY),
@@ -2765,9 +2783,269 @@ async function aikimCharge(sub: any): Promise<{ ok: boolean; failReason?: string
   return { ok: false, failReason: result.failReason };
 }
 
+// ── AI 김선생 추가 크레딧 (한 번 결제하는 묶음) ─────────────────────
+//
+// 구독에 등록된 카드(빌링키)로 한 번 결제한다 — 결제창을 새로 열지 않으므로 이미 심사받은 이 사이트의
+// 자동결제 계약 안에서 끝난다. 회원이 구매 확인 화면에서 [결제]를 눌러야만 결제된다.
+// 주문 한 건의 흐름(결제 → 지급 알림 → 환불)은 src/lib/aikimCreditFlow.ts, 여기는 DB·토스·AI 김선생을 잇는다.
+
+function newCreditOrderId(): string {
+  return `hpc_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+/** AI 김선생에 알림 하나를 보내고 응답을 그대로 돌려준다. 응답을 받지 못하면 null */
+async function aikimSend(notice: AikimNotice): Promise<AikimReply> {
+  try {
+    const token = await signAikimNotice(notice, aikimSecret());
+    const r = await fetch(`${aikimBase()}/api/hoonpro/billing`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }), signal: AbortSignal.timeout(8_000),
+    });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  } catch {
+    return null;
+  }
+}
+
+/** 주문 번호로 토스 결제를 찾는다 — 결제 요청이 끝을 못 본 주문을 정리할 때만 쓴다 */
+async function tossLookupOrder(orderId: string) {
+  try {
+    const r = await fetch(`${TOSS_API}/v1/payments/orders/${encodeURIComponent(orderId)}`, { headers: tossHeaders() });
+    if (r.status === 404) return { state: 'none' as const };
+    if (!r.ok) return { state: 'unknown' as const };
+    const p: any = await r.json();
+    if (p.status === 'DONE' && p.paymentKey) {
+      return { state: 'done' as const, paymentKey: String(p.paymentKey), receiptUrl: p.receipt?.url as string | undefined, approvedAt: p.approvedAt as string | undefined };
+    }
+    if (p.status === 'ABORTED' || p.status === 'EXPIRED') return { state: 'none' as const };
+    return { state: 'unknown' as const };
+  } catch {
+    return { state: 'unknown' as const };
+  }
+}
+
+/** 주문 흐름에 넣어 줄 실제 DB·토스·AI 김선생. sub는 결제할 때만 필요하다 (등록 카드) */
+function creditDeps(sub?: any): CreditDeps {
+  return {
+    get: async (id) => {
+      const { data } = await supabase.from('aikim_credit_orders').select('*').eq('order_id', id).maybeSingle();
+      return (data as CreditOrder | null) ?? null;
+    },
+    move: async (id, from, fields) => {
+      const { data } = await supabase.from('aikim_credit_orders')
+        .update({ ...fields, updated_at: new Date().toISOString() })
+        .eq('order_id', id).in('status', from).select('*');
+      return (data?.[0] as CreditOrder | undefined) ?? null;
+    },
+    charge: async (o) => {
+      let billingKey = '';
+      try { billingKey = sub?.billing_key_enc ? decryptBillingKey(sub.billing_key_enc) : ''; } catch { /* 아래에서 실패로 */ }
+      if (!billingKey) return { ok: false, failReason: '등록된 카드를 읽지 못했습니다. 구독 관리에서 카드를 다시 등록해 주세요.' };
+      return await tossCharge(billingKey, sub.customer_key, o.order_id, o.amount,
+        `AI 김선생 ${AIKIM_CREDIT_PACKS[o.pack]?.name ?? '추가 크레딧'}`, o.email ?? sub.email, o.name ?? sub.name ?? '');
+    },
+    lookup: (o) => tossLookupOrder(o.order_id),
+    grant: (o) => aikimSend({ op: 'credits', ws: o.workspace_id, pack: o.pack, credits: o.credits, order: o.order_id, paidAt: o.paid_at ?? new Date().toISOString() }),
+    revoke: (o) => aikimSend({ op: 'credits_revoke', ws: o.workspace_id, order: o.order_id }),
+    cancel: (o) => tossCancelPayment(o.payment_key!, '추가 크레딧 7일 이내 미사용 전액 환불', undefined, `aikim-credit-refund:${o.order_id}`),
+    now: () => Date.now(),
+    sleep: (ms) => new Promise(r => setTimeout(r, ms)),
+    report: (message, detail) => logSystemError('AI 김선생 결제', message, { detail, severity: 'warn' }),
+  };
+}
+
+/** 결제 화면에 보여 줄 이 작업공간의 추가 크레딧 주문. 표가 아직 없으면(DB 변경 전) 빈 목록 */
+async function aikimCreditOrdersView(ws: string) {
+  // 결제 요청이 끝을 못 본 주문이 있으면 먼저 정리한다 (1분 넘게 charging)
+  const { data: stuck } = await supabase.from('aikim_credit_orders').select('*')
+    .eq('workspace_id', ws).eq('status', 'charging').lt('updated_at', new Date(Date.now() - 60_000).toISOString());
+  for (const o of stuck ?? []) {
+    try { await settleCreditCharge(creditDeps(), o as CreditOrder); } catch { /* 크론이 다시 본다 */ }
+  }
+  const { data } = await supabase.from('aikim_credit_orders')
+    .select('order_id, pack, credits, amount, status, paid_at, receipt_url, created_at')
+    .eq('workspace_id', ws).not('status', 'in', '(pending,failed)')
+    .order('created_at', { ascending: false }).limit(20);
+  return (data ?? []).map((o: any) => ({
+    order: o.order_id, pack: o.pack, name: AIKIM_CREDIT_PACKS[o.pack as AikimPackId]?.name ?? o.pack,
+    credits: o.credits, amount: o.amount, status: o.status, paidAt: o.paid_at, receiptUrl: o.receipt_url, createdAt: o.created_at,
+    refundable: aikimCreditRefundDecision({ status: o.status, paidAt: o.paid_at }).refund,
+  }));
+}
+
+/**
+ * 구매 확인 화면을 열 때 — 주문 번호를 먼저 만든다 (결제 전).
+ * 작업공간·묶음마다 결제 전 주문은 하나뿐이다(유일 색인). [결제]는 이 번호로만 하므로 두 번 눌러도 한 번 결제된다.
+ */
+async function aikimCreditsOrder(req: VercelRequest, res: VercelResponse) {
+  const t = await aikimTicketOf(req, res);
+  if (!t) return;
+  if (t.purpose !== 'credits') return res.status(400).json({ error: 'AI 김선생의 [요금제] 화면에서 추가 크레딧 구매를 눌러 다시 열어 주세요.' });
+  const packId: AikimPackId | null = isAikimPack(req.body?.pack) ? req.body.pack : t.pack;
+  if (!packId) return res.status(400).json({ error: '묶음을 골라 주세요.' });
+  if (!process.env.TOSS_SECRET_KEY) return res.status(500).json({ error: '결제 설정이 완료되지 않았습니다.' });
+
+  const sub = await aikimSubOf(t.ws);
+  if (!aikimCanBuyCredits(sub)) return res.status(409).json({ error: AIKIM_CREDIT_NEED_PLAN, needPlan: true });
+  if (!sub.billing_key_enc) return res.status(409).json({ error: '등록된 카드가 없습니다. 구독 관리에서 카드를 다시 등록해 주세요.' });
+
+  // 결과를 모르는 결제가 남아 있으면 새 주문을 만들지 않는다 — 됐을지도 모르는 결제 위에 또 결제하지 않게
+  const { data: stuck } = await supabase.from('aikim_credit_orders').select('*').eq('workspace_id', t.ws).eq('status', 'charging');
+  for (const o of stuck ?? []) {
+    const settled = await settleCreditCharge(creditDeps(), o as CreditOrder);
+    if (settled.status === 'charging') return res.status(409).json({ error: '이전 결제를 확인하는 중입니다. 잠시 후 다시 열어 주세요.' });
+  }
+
+  const pack = AIKIM_CREDIT_PACKS[packId];
+  const { supply, vat, total } = withVat(pack.price);
+  const fields = {
+    workspace_id: t.ws, subscription_id: sub.id, pack: packId, credits: pack.credits,
+    amount: total, supply_amount: supply, vat_amount: vat, email: t.email, name: t.name,
+  };
+  const pending = () => supabase.from('aikim_credit_orders').select('*')
+    .eq('workspace_id', t.ws).eq('pack', packId).eq('status', 'pending').maybeSingle();
+  let { data: row } = await pending();
+  if (row) {
+    // 전에 만들어 둔 번호를 다시 쓴다. 그 사이 값이 바뀌었을 수 있으니 지금 값으로 맞춘다
+    const { data } = await supabase.from('aikim_credit_orders')
+      .update({ ...fields, updated_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'pending').select('*');
+    row = data?.[0] ?? null;
+  }
+  if (!row) {
+    const { data } = await supabase.from('aikim_credit_orders')
+      .insert({ ...fields, order_id: newCreditOrderId(), status: 'pending' }).select('*');
+    row = data?.[0] ?? (await pending()).data ?? null; // 동시에 열려 유일 색인에 걸렸으면 먼저 만든 쪽 것을 쓴다
+  }
+  if (!row) return res.status(500).json({ error: '주문을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+  return res.status(200).json({
+    order: row.order_id, pack: packId, name: pack.name, credits: pack.credits,
+    supply, vat, amount: total, cardSummary: sub.card_summary ?? null,
+    validText: AIKIM_CREDIT_VALID_TEXT, refundText: AIKIM_CREDIT_REFUND_TEXT,
+  });
+}
+
+/** [결제] — 만들어 둔 주문 번호를 등록 카드로 한 번 결제하고 AI 김선생에 지급을 알린다 */
+async function aikimCreditsPay(req: VercelRequest, res: VercelResponse) {
+  const t = await aikimTicketOf(req, res);
+  if (!t) return;
+  const orderId = String(req.body?.order || '');
+  const deps0 = creditDeps();
+  const order = orderId ? await deps0.get(orderId) : null;
+  if (!order || order.workspace_id !== t.ws) return res.status(404).json({ error: '주문을 찾지 못했습니다. 화면을 다시 열어 주세요.' });
+
+  const sub = await aikimSubOf(t.ws);
+  if (order.status === 'pending') {
+    // 결제 직전에 한 번 더 본다 — 화면을 열어 둔 사이 구독이 끝났거나 값이 바뀌었을 수 있다
+    if (!aikimCanBuyCredits(sub)) return res.status(409).json({ error: AIKIM_CREDIT_NEED_PLAN, needPlan: true });
+    const pack = AIKIM_CREDIT_PACKS[order.pack];
+    if (!pack || order.amount !== withVat(pack.price).total || order.credits !== pack.credits) {
+      return res.status(409).json({ error: '상품 정보가 바뀌었습니다. 화면을 다시 열어 주세요.' });
+    }
+  }
+
+  const r = await payCreditOrder(creditDeps(sub), orderId);
+  if ('reason' in r) {
+    const status = r.code === 'failed' ? 402 : r.code === 'not_found' ? 404 : 409;
+    return res.status(status).json({ error: r.reason, code: r.code });
+  }
+  const o = r.order;
+  const granted = o.status === 'granted';
+  if (!r.already) {
+    const pack = AIKIM_CREDIT_PACKS[o.pack];
+    const { supply, vat } = withVat(pack.price);
+    await sendEmail(t.email, `[AI 김선생] ${pack.name} 결제 완료 — ${won(o.amount)}`, aikimEmail(
+      '추가 크레딧 결제가 완료됐습니다',
+      `<p>AI 김선생 <b style="color:#e8ecf5;">${pack.name}</b>(크레딧 ${pack.credits.toLocaleString('ko-KR')})을 결제했습니다.` +
+      `${granted ? ' 크레딧이 바로 지급됐습니다.' : ' 크레딧은 잠시 뒤 지급됩니다.'}</p>` +
+      `<p>결제 금액: <b style="color:#e8ecf5;">${won(o.amount)}</b> (공급가액 ${won(supply)} + 부가세 ${won(vat)})<br>` +
+      `유효기간: ${AIKIM_CREDIT_VALID_TEXT} · 그 달 요금제 크레딧을 먼저 쓰고 모자랄 때 씁니다.</p>` +
+      `<p style="color:#b9c2d8;font-size:13px;">${AIKIM_CREDIT_REFUND_TEXT}</p>` +
+      (o.receipt_url ? emailButton('영수증 보기', o.receipt_url) : aikimButton('AI 김선생 열기'))),
+      { kind: 'aikim-credits-ok', ref: o.order_id });
+    await sendAdminSms(paymentSmsText('신규', t.name ?? t.email, o.amount, `AI김선생 ${pack.name}`));
+  }
+  return res.status(200).json({
+    ok: true, order: o.order_id, status: o.status, granted, credits: o.credits, amount: o.amount, receiptUrl: o.receipt_url,
+  });
+}
+
+/** 추가 크레딧 주문 한 건 환불 — 7일 이내, AI 김선생이 회수를 확인한 뒤에만 카드 결제를 취소한다 */
+async function aikimCreditsRefund(req: VercelRequest, res: VercelResponse) {
+  const t = await aikimTicketOf(req, res);
+  if (!t) return;
+  const orderId = String(req.body?.order || '');
+  const deps = creditDeps();
+  const order = orderId ? await deps.get(orderId) : null;
+  if (!order || order.workspace_id !== t.ws) return res.status(404).json({ error: '주문을 찾지 못했습니다.' });
+  const r = await refundCreditOrder(deps, orderId);
+  if ('reason' in r) return res.status(r.code === 'cancel_failed' ? 502 : 409).json({ error: r.reason, code: r.code });
+  await aikimCreditRefundEmail(r.order, t.email);
+  return res.status(200).json({ ok: true, refunded: r.order.refunded_amount ?? r.order.amount });
+}
+
+async function aikimCreditRefundEmail(o: CreditOrder, to?: string) {
+  const email = to ?? o.email;
+  if (!email) return;
+  await sendEmail(email, '[AI 김선생] 추가 크레딧 환불 완료', aikimEmail(
+    '추가 크레딧이 환불됐습니다',
+    `<p>${AIKIM_CREDIT_PACKS[o.pack]?.name ?? '추가 크레딧'} 결제 <b style="color:#e8ecf5;">${won(o.refunded_amount ?? o.amount)}</b>이 환불되고 해당 크레딧이 회수됐습니다.</p>` +
+    `<p style="color:#8a92a6;">카드사 사정에 따라 환불 반영까지 3~7영업일이 걸릴 수 있습니다.</p>`),
+    { kind: 'aikim-credits-refund-ok', ref: o.order_id });
+}
+
+/**
+ * 매일 크론 — 끝을 못 본 추가 크레딧 주문을 잇는다.
+ *   charging            주문 번호로 토스에 물어 결제됨/없음으로 정리
+ *   paid·grant_pending  지급 알림 다시 보내기
+ *   refunding·revoked   멈춘 환불 잇기 (회수 확인 → 카드 취소)
+ * 방금 요청이 처리 중인 주문과 겹치지 않게 10분 넘게 그대로인 것만 본다.
+ */
+async function sweepAikimCredits(): Promise<Record<string, number>> {
+  const out = { creditsGranted: 0, creditsWaiting: 0, creditsRefunded: 0 };
+  const deps = creditDeps();
+  const { data: rows, error } = await supabase.from('aikim_credit_orders').select('*')
+    .in('status', ['charging', 'paid', 'grant_pending', 'refunding', 'revoked'])
+    .lt('updated_at', new Date(Date.now() - 10 * 60_000).toISOString())
+    .order('created_at', { ascending: true }).limit(100);
+  if (error) return out; // 표가 아직 없다 (DB 변경 전) — 건너뛴다
+  for (const row of (rows ?? []) as CreditOrder[]) {
+    try {
+      if (row.status === 'refunding' || row.status === 'revoked') {
+        const r = await resumeCreditRefund(deps, row);
+        if ('order' in r) { out.creditsRefunded++; await aikimCreditRefundEmail(r.order); }
+        continue;
+      }
+      const after = row.status === 'charging' ? await settleCreditCharge(deps, row) : await deliverCreditOrder(deps, row, 1);
+      if (after.status === 'granted') out.creditsGranted++;
+      else if (after.status === 'paid' || after.status === 'grant_pending') out.creditsWaiting++;
+    } catch (e: any) {
+      await logSystemError('AI 김선생 결제', '추가 크레딧 주문 정리 중 오류', { detail: `${row.order_id} ${e?.message ?? String(e)}`, severity: 'warn' });
+    }
+  }
+  if (out.creditsWaiting > 0) {
+    await logSystemError('AI 김선생 결제', `결제된 추가 크레딧 ${out.creditsWaiting}건을 AI 김선생에 아직 지급하지 못했습니다 — 내일 크론이 다시 보냅니다`, { severity: 'warn' });
+  }
+  // 결제까지 가지 않은 주문 번호는 이틀 뒤 지운다 (표는 30분이면 만료된다)
+  await supabase.from('aikim_credit_orders').delete().eq('status', 'pending').lt('created_at', new Date(Date.now() - 2 * 86_400_000).toISOString());
+  return out;
+}
+
+/** 관리자 — 지급 대기·지급 실패 주문의 지급 알림을 지금 다시 보낸다 */
+async function adminAikimCreditResend(req: VercelRequest, res: VercelResponse) {
+  const orderId = String(req.body?.order || '');
+  const deps = creditDeps();
+  const order = orderId ? await deps.get(orderId) : null;
+  if (!order) return res.status(404).json({ error: '주문을 찾지 못했습니다.' });
+  if (!['paid', 'grant_pending', 'grant_failed'].includes(order.status)) {
+    return res.status(409).json({ error: '지급을 기다리는 주문이 아닙니다.' });
+  }
+  const after = await deliverCreditOrder(deps, order, 1);
+  return res.status(200).json({ ok: after.status === 'granted', status: after.status, error: after.status === 'granted' ? null : after.grant_error });
+}
+
 /** 매일 크론 — 결제 7일 전 고지, 결제일 청구, 해지 예약 종료, 못 알린 상태 다시 알리기 */
 async function chargeAikimDue(today: string): Promise<Record<string, number>> {
-  const out = { notified: 0, charged: 0, failed: 0, ended: 0, resynced: 0 };
+  const out: Record<string, number> = { notified: 0, charged: 0, failed: 0, ended: 0, resynced: 0 };
   if (!aikimSecret()) return out;
 
   // 1) 결제 7일 전 고지 (약관). 이미 보낸 것은 email_log로 거른다
@@ -2823,13 +3101,20 @@ async function chargeAikimDue(today: string): Promise<Record<string, number>> {
   for (const sub of unsynced ?? []) {
     if (await aikimNotify(sub, 'resync')) out.resynced++;
   }
+
+  // 4) 추가 크레딧 — 못 보낸 지급 알림, 끝을 못 본 결제·환불. 여기서 터져도 위 구독 처리는 이미 끝났다
+  try {
+    Object.assign(out, await sweepAikimCredits());
+  } catch (e: any) {
+    await logSystemError('AI 김선생 결제', '추가 크레딧 주문 정리 중 오류', { detail: e?.message ?? String(e) });
+  }
   return out;
 }
 
 /** 관리자 — AI 김선생 구독·결제 현황. 훈프로 매출과 섞지 않고 따로 보여 준다 */
 export async function adminAikim(res: VercelResponse) {
   const since30 = new Date(Date.now() - 30 * 86_400_000).toISOString();
-  const [{ data: subs }, { data: pays }, { data: pays30 }] = await Promise.all([
+  const [{ data: subs }, { data: pays }, { data: pays30 }, { data: credits }, { data: credits30 }] = await Promise.all([
     supabase.from('aikim_subscriptions')
       .select('id, workspace_id, plan, next_plan, status, email, name, card_summary, current_period_end, next_billing_at, cancel_at_period_end, fail_count, synced_at, sync_error, created_at, updated_at')
       .order('updated_at', { ascending: false }).limit(200),
@@ -2837,7 +3122,14 @@ export async function adminAikim(res: VercelResponse) {
       .select('id, workspace_id, order_name, plan, amount, status, fail_reason, receipt_url, refunded_amount, approved_at, created_at')
       .order('created_at', { ascending: false }).limit(100),
     supabase.from('aikim_payments').select('amount, status, refunded_amount').gte('created_at', since30),
+    // 추가 크레딧 주문 — 결제 전·실패는 빼고 본다. 표가 아직 없으면(DB 변경 전) 빈 목록
+    supabase.from('aikim_credit_orders')
+      .select('order_id, workspace_id, pack, credits, amount, status, email, paid_at, granted_at, grant_attempts, grant_error, refunded_at, created_at')
+      .not('status', 'in', '(pending,failed)').order('created_at', { ascending: false }).limit(100),
+    supabase.from('aikim_credit_orders').select('amount, status, refunded_amount').not('paid_at', 'is', null).gte('paid_at', since30),
   ]);
+  const creditRows = credits ?? [];
+  const creditRevenue30d = (credits30 ?? []).reduce((sum, o: any) => sum + Number(o.amount) - Number(o.refunded_amount ?? 0), 0);
   const rows = subs ?? [];
   const live = rows.filter(s => s.status === 'active' || s.status === 'past_due');
   const revenue30d = (pays30 ?? []).reduce((sum, p: any) =>
@@ -2851,8 +3143,12 @@ export async function adminAikim(res: VercelResponse) {
       cancelScheduled: live.filter(s => s.cancel_at_period_end).length,
       unsynced: rows.filter(s => s.sync_error).length,
       revenue30d,
+      // 추가 크레딧은 구독 결제액과 따로 센다
+      creditRevenue30d,
+      creditGrantWaiting: creditRows.filter(o => ['paid', 'grant_pending', 'grant_failed'].includes(o.status)).length,
     },
     subscriptions: rows,
     payments: pays ?? [],
+    creditOrders: creditRows,
   });
 }
