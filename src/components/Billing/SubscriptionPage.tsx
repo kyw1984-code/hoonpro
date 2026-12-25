@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isUnsettled } from '../../lib/billingSafety';
 import { withVat } from '../../lib/vat';
 import { won } from '../../lib/coupang';
 import { FeatureCompare } from './FeatureCompare';
@@ -168,7 +169,8 @@ export function SubscriptionPage() {
         })
       : subscribeWithCard(ret.authKey, ret.customerKey, ret.planId ?? 'yearly', ret.couponCode ?? undefined).then(r => {
           setMessage({
-            text: r.status === 'trial' ? '무료 이용이 시작됐습니다!' : '구독이 시작됐습니다!',
+            text: r.recovered ? '앞서 하신 결제가 확인되어, 추가 결제 없이 그 구독으로 시작됐습니다.'
+              : r.status === 'trial' ? '무료 이용이 시작됐습니다!' : '구독이 시작됐습니다!',
             type: 'success',
           });
         });
@@ -299,7 +301,11 @@ export function SubscriptionPage() {
 
   // 탈퇴 — 구독이 남아 있으면 서버가 막고 해지를 먼저 안내한다
   const handleWithdraw = async () => {
-    if (!window.confirm('정말 탈퇴하시겠습니까?\n\n계정과 개인정보가 삭제되며 되돌릴 수 없습니다.\n(결제 기록은 법령에 따라 5년간 보존 후 파기됩니다)')) return;
+    // 해지를 예약해 둔 사람은 바로 탈퇴할 수 있다. 대신 남은 이용 기간이 사라진다는 것을 먼저 말한다
+    const left = status?.subscription;
+    const forfeits = left && left.cancelAtPeriodEnd && ['trial', 'active', 'past_due'].includes(left.status)
+      ? `\n${fmtDate(left.currentPeriodEnd)}까지 남은 이용 기간도 함께 사라집니다.` : '';
+    if (!window.confirm(`정말 탈퇴하시겠습니까?\n\n계정과 개인정보가 삭제되며 되돌릴 수 없습니다.${forfeits}\n(결제 기록은 법령에 따라 5년간 보존 후 파기됩니다)`)) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -484,8 +490,9 @@ export function SubscriptionPage() {
             disabled={busy || !tossConfigured()}
             className="w-full rounded-control bg-ink py-3 text-[14px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
           >
-            {couponPreview?.type === 'free_period'
-              ? `카드 등록하고 ${couponPreview.value}일 무료로 시작하기`
+            {/* 무료 기간은 쿠폰 유형이 아니라 일수로 본다 — '월 할인 + 7일 무료' 쿠폰도 있다 */}
+            {(couponPreview?.trialDays ?? 0) > 0
+              ? `카드 등록하고 ${couponPreview!.trialDays}일 무료로 시작하기`
               : `카드 등록하고 시작하기 — ${(couponPreview?.firstAmount ?? selectedPlan.chargedPrice ?? selectedPlan.price).toLocaleString()}원${selectedPlan.interval === 'year' ? ' (연 1회)' : '/월'}`}
           </button>
           {!tossConfigured() && (
@@ -749,10 +756,10 @@ export function SubscriptionPage() {
                           )}
                         </td>
                         <td className="whitespace-nowrap py-2.5 pr-4">
-                          <span className={p.status === 'paid' ? 'text-positive' : p.status === 'failed' ? 'text-critical' : 'text-ink-2'}>
-                            {PAYMENT_LABEL[p.status] ?? p.status}
+                          <span className={p.status === 'paid' ? 'text-positive' : p.status === 'failed' && !isUnsettled(p) ? 'text-critical' : 'text-ink-2'}>
+                            {isUnsettled(p) ? '확인 중' : PAYMENT_LABEL[p.status] ?? p.status}
                           </span>
-                          {p.fail_reason && <span className="ml-1 text-[11px] text-ink-3">({p.fail_reason})</span>}
+                          {p.fail_reason && !isUnsettled(p) && <span className="ml-1 text-[11px] text-ink-3">({p.fail_reason})</span>}
                         </td>
                         <td className="py-2.5">
                           {p.receipt_url && (
@@ -847,7 +854,7 @@ export function SubscriptionPage() {
               <li>· 계정 정보(이름·연락처·이메일)가 삭제되고 <b className="text-ink">복구할 수 없습니다.</b></li>
               <li>· 관심 키워드, 순위 추적 이력, 저장한 작업물이 모두 삭제됩니다.</li>
               <li>· 결제 기록은 전자상거래법에 따라 5년간 보존된 뒤 파기됩니다.</li>
-              <li>· 이용 중인 구독이 있다면 먼저 해지 또는 환불을 진행해야 합니다.</li>
+              <li>· 이용 중인 구독이 있다면 먼저 해지하거나 환불받아야 합니다. 해지했다면 남은 이용 기간은 탈퇴와 함께 사라집니다.</li>
             </ul>
             <input
               type="password"

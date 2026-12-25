@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CRON_JOBS, foldCronHealth, agoLabel } from '../src/lib/cronHeartbeat.ts';
+import { CRON_JOBS, foldCronHealth, agoLabel, runCron } from '../src/lib/cronHeartbeat.ts';
 
 const NOW = Date.parse('2026-09-14T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60000).toISOString();
@@ -69,4 +69,52 @@ test('지난 시간은 사람이 읽는 말로', () => {
   assert.equal(agoLabel(40), '40분 전');
   assert.equal(agoLabel(150), '2시간 전');
   assert.equal(agoLabel(3 * 24 * 60), '3일 전');
+});
+
+// ── 실행 기록 ─────────────────────────────────────────────
+
+/** 기록과 응답이 일어난 순서를 적는다 */
+function stage() {
+  const steps: string[] = [];
+  const rows: any[] = [];
+  const supabase = {
+    from: () => ({
+      insert: async (row: any) => { await new Promise(r => setTimeout(r, 5)); steps.push('기록'); rows.push(row); return {}; },
+      delete: () => ({ lt: async () => { steps.push('정리'); return {}; } }),
+    }),
+  };
+  const res: any = {
+    statusCode: 200, body: undefined,
+    status(c: number) { res.statusCode = c; return res; },
+    json(b: any) { steps.push('응답'); res.body = b; return res; },
+  };
+  return { steps, rows, supabase, res };
+}
+
+test('기록을 쓴 다음에 응답한다 — 응답을 보내면 서버가 얼어 그 뒤의 일은 사라진다', async () => {
+  const s = stage();
+  await runCron(s.supabase, 'coupang-daily', s.res, async () => s.res.status(200).json({ ok: true, processed: 3 }));
+  assert.deepEqual(s.steps, ['기록', '정리', '응답']);
+  assert.deepEqual(s.res.body, { ok: true, processed: 3 });
+  assert.deepEqual([s.rows[0].ok, s.rows[0].detail], [true, 'processed 3']);
+});
+
+test('돌기는 했어도 할 일을 못 했으면 실패로 적는다', async () => {
+  const s = stage();
+  await runCron(s.supabase, 'sourcing-cron', s.res, async () => s.res.status(200).json({ ok: false, reason: '수집 0 · 실패 3' }));
+  assert.deepEqual([s.rows[0].ok, s.rows[0].detail, s.res.statusCode], [false, '수집 0 · 실패 3', 200]);
+});
+
+test('터지면 실패로 적고 예외를 그대로 넘긴다 — 오류 응답은 핸들러가 보낸다', async () => {
+  const s = stage();
+  await assert.rejects(runCron(s.supabase, 'billing-charge', s.res, async () => { throw new Error('DB 끊김'); }), /DB 끊김/);
+  assert.deepEqual([s.rows[0].ok, s.rows[0].detail], [false, 'DB 끊김']);
+  s.res.status(500).json({ error: '서버 오류' });
+  assert.deepEqual(s.steps, ['기록', '응답']);
+});
+
+test('크론 열쇠 없이 온 요청은 기록하지 않는다', async () => {
+  const s = stage();
+  await runCron(s.supabase, 'sourcing-cron', s.res, async () => s.res.status(401).json({ error: 'unauthorized' }));
+  assert.deepEqual(s.steps, ['응답']);
 });

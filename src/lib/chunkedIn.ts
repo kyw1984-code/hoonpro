@@ -61,3 +61,26 @@ export async function runIn(
   }
   return failed;
 }
+
+/**
+ * 1,000줄이 넘을 수 있는 조회를 끝까지 읽는다.
+ *
+ * PostgREST는 한 요청에 기본 1,000줄까지만 주고 잘렸다고 알려 주지 않는다. 관리자 비용 화면이 그랬다 —
+ * 지난달과 이번 달 호출을 한 번에 읽는데 1,000건을 넘기면서 원가가 실제보다 적게 나왔다.
+ *
+ * build에는 정렬이 있어야 한다. 순서가 정해지지 않으면 쪽을 넘기는 사이 같은 줄이 두 번 오거나 빠진다.
+ */
+export async function selectPaged<T>(
+  build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error?: unknown }>,
+  pageSize = 1000,
+  maxPages = 100,
+): Promise<{ rows: T[]; error: unknown }> {
+  const rows: T[] = [];
+  for (let page = 0; page < maxPages; page++) {
+    const { data, error } = await build(page * pageSize, (page + 1) * pageSize - 1);
+    if (error) return { rows, error };
+    rows.push(...(data ?? []));
+    if ((data?.length ?? 0) < pageSize) break;
+  }
+  return { rows, error: null };
+}

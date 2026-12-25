@@ -392,10 +392,13 @@ async function withdraw(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: '비밀번호가 올바르지 않습니다.' });
   }
 
-  // 유효한 구독이 남아 있으면 먼저 해지·환불하도록 안내 (자동결제 방지)
-  const { data: sub } = await supabase
-    .from('subscriptions').select('status').eq('user_id', user.id).maybeSingle();
-  if (sub && ['trial', 'active', 'past_due'].includes(sub.status)) {
+  // 자동결제가 살아 있으면 먼저 해지·환불하도록 안내한다. 해지를 예약해 둔 구독은 더 결제되지 않으므로 막지 않는다 —
+  // 예전에는 해지한 사람에게도 '먼저 해지하세요'라고 답해, 이용 기간이 끝날 때까지 탈퇴할 수 없었다.
+  const { data: sub, error: subError } = await supabase
+    .from('subscriptions').select('id, status, cancel_at_period_end').eq('user_id', user.id).maybeSingle();
+  if (subError) return res.status(503).json({ error: '구독 상태를 확인하지 못했습니다. 잠시 후 다시 시도해주세요.' });
+  const live = sub && ['trial', 'active', 'past_due'].includes(sub.status);
+  if (live && !sub.cancel_at_period_end) {
     return res.status(409).json({
       error: '이용 중인 구독이 있습니다. [구독 관리]에서 해지 또는 환불을 먼저 진행해주세요.',
       subscriptionActive: true,
@@ -422,6 +425,13 @@ async function withdraw(req: VercelRequest, res: VercelResponse) {
     withdrawn_at: new Date().toISOString(),
   }).eq('id', user.id);
   if (error) return res.status(500).json({ error: '탈퇴 처리에 실패했습니다. 관리자에게 문의해주세요.' });
+
+  // 해지를 예약해 둔 구독은 탈퇴와 함께 끝낸다. 여기서 실패해도 결제일에 크론이 청구 없이 닫는다
+  if (live) {
+    const now = new Date().toISOString();
+    await supabase.from('subscriptions')
+      .update({ status: 'canceled', current_period_end: now, next_billing_at: null, updated_at: now }).eq('id', sub.id);
+  }
 
   await sendEmail(user.email, '[훈프로] 회원 탈퇴가 완료됐습니다', wrapEmail(
     '회원 탈퇴가 완료됐습니다',

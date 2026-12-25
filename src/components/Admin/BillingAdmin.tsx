@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CreditCard, Ticket, Plus, RefreshCw, Power, Loader2, AlertTriangle, Trash2, Gift } from 'lucide-react';
+import { isUnsettled } from '../../lib/billingSafety';
 import { couponBenefitLabel } from '../../lib/coupon';
 import { isReferralNote } from '../../lib/referral';
 import { getToken } from '../../lib/auth';
@@ -852,7 +853,7 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
                         <td className="whitespace-nowrap px-3 py-2 text-[12.5px] text-ink">{p.order_name}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-[12.5px] tabular-nums text-ink">{won(p.amount)}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-[12px] text-ink-2">
-                          {p.status === 'paid' ? '결제' : p.status === 'refunded' ? '환불' : p.status === 'failed' ? `실패${p.fail_reason ? ` · ${p.fail_reason}` : ''}` : p.status}
+                          {p.status === 'paid' ? '결제' : p.status === 'refunded' ? '환불' : isUnsettled(p) ? p.fail_reason : p.status === 'failed' ? `실패${p.fail_reason ? ` · ${p.fail_reason}` : ''}` : p.status}
                         </td>
                       </tr>
                     ))}
@@ -1462,6 +1463,9 @@ export function BillingAdmin({ showToast }: { showToast: (msg: string) => void }
                             <span className="rounded-full bg-paper-2 px-2 py-0.5 text-[11px] font-semibold text-ink-2">환불됨</span>
                             <span className="mt-0.5 block text-[11px] text-ink-3">{won(p.refunded_amount)}</span>
                           </>
+                        ) : isUnsettled(p) ? (
+                          // 토스 응답이 끊겨 결제됐는지 모른다. 크론이 주문 번호로 확인해 정리한다
+                          <span className="rounded-full bg-caution-soft px-2 py-0.5 text-[11px] font-semibold text-caution">{p.fail_reason}</span>
                         ) : (
                           <>
                             <span className="rounded-full bg-critical-soft px-2 py-0.5 text-[11px] font-semibold text-critical">실패</span>

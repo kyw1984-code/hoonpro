@@ -8,6 +8,7 @@ import {
   aikimCall, consumeAikimReturn, startAikimCard, takeTicket,
   type AikimCreditOrderView, type AikimCreditQuote, type AikimInfo,
 } from '../../lib/aikimBilling';
+import { isUnsettled } from '../../lib/billingSafety';
 import { withVat } from '../../lib/vat';
 import './aikim.css';
 
@@ -330,9 +331,9 @@ export function AikimBilling() {
     (ret.mode === 'change-card'
       ? aikimCall<{ reactivated: boolean }>('aikim-change-card', ticket, { authKey: ret.authKey, customerKey: ret.customerKey })
           .then(r => setMessage({ text: r.reactivated ? '카드를 바꾸고 결제를 마쳤습니다. 구독이 다시 시작됐습니다.' : '카드를 변경했습니다.', type: 'success' }))
-      : aikimCall<{ synced: boolean }>('aikim-subscribe', ticket, { authKey: ret.authKey, customerKey: ret.customerKey, plan: ret.plan })
+      : aikimCall<{ synced: boolean; recovered?: boolean }>('aikim-subscribe', ticket, { authKey: ret.authKey, customerKey: ret.customerKey, plan: ret.plan })
           .then(r => setMessage({
-            text: r.synced
+            text: r.recovered ? '앞서 하신 결제가 확인되어, 추가 결제 없이 그 요금제로 시작됐습니다.' : r.synced
               ? `결제가 완료됐습니다. ${AIKIM_NAME}으로 돌아가면 바로 쓰실 수 있습니다.`
               : `결제가 완료됐습니다. ${AIKIM_NAME}에 반영되기까지 잠시 걸릴 수 있습니다.`,
             type: 'success',
@@ -528,13 +529,14 @@ export function AikimBilling() {
               <li key={i} className="flex items-center justify-between gap-3 py-2.5">
                 <div className="min-w-0">
                   <p>{p.order_name}</p>
-                  <p className="text-xs ak-faint">{fmtDate(p.approved_at ?? p.created_at)}{p.status === 'failed' && p.fail_reason ? ` · ${p.fail_reason}` : ''}</p>
+                  <p className="text-xs ak-faint">{fmtDate(p.approved_at ?? p.created_at)}{p.status === 'failed' && p.fail_reason && !isUnsettled(p) ? ` · ${p.fail_reason}` : ''}</p>
                 </div>
                 <div className="shrink-0 text-right">
                   <p className={`ak-num font-semibold ${p.status === 'paid' ? '' : 'ak-faint'}`}>{won(p.amount)}</p>
                   <p className="text-xs">
                     {p.status === 'paid'
                       ? (p.receipt_url ? <a className="ak-link" href={p.receipt_url} target="_blank" rel="noreferrer">영수증</a> : <span className="ak-faint">결제 완료</span>)
+                      : isUnsettled(p) ? <span className="ak-badge ak-badge-warn">확인 중</span>
                       : <span className={`ak-badge ${p.status === 'failed' ? 'ak-badge-danger' : ''}`}>{p.status === 'refunded' ? '환불됨' : p.status === 'failed' ? '실패' : p.status}</span>}
                   </p>
                 </div>

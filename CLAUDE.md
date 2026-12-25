@@ -15,6 +15,7 @@ npm run build   # vite build
 - **Vercel 함수는 12개까지다.** `api/` 아래 파일 하나가 함수 하나다(지금 10개). 새 주소가 필요하면 파일을 늘리지 말고 기존 함수에 `action`으로 넣는다.
 - `api/`와 `lib/`는 ESM으로 돈다. 상대 경로 import에는 `.js` 확장자를 붙인다. 빠지면 함수가 통째로 죽는다.
 - DB 변경은 `supabase-schema.sql` 끝에 이어 적고, 운영 DB에는 운영자가 직접 실행한다.
+- **카드 청구는 결제 줄을 먼저 만들고 한다**(`openPayment` → `tossCharge` → `closePayment`). 토스 답을 못 받은 결제를 실패로 적거나 곧바로 새로 청구하면 두 번 결제된다 — `src/lib/billingSafety.ts`. 결제 핸들러를 고치면 `tests/billingFlow.test.ts`(가짜 토스·DB로 핸들러째 돌린다)에 경우를 더한다.
 
 ## Mainplace 연결부
 

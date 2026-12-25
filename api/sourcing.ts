@@ -908,7 +908,7 @@ async function fetchViaUnlocker(
   // 실패했을 때 응답 본문을 조금 남긴다. 예전에는 길이만 알려주고 내용은
   // 버려서, "len=177"만 보고는 쿠팡이 막은 것인지 Bright Data가 거절한 것인지
   // 구분할 수가 없었다. 화면에는 관리자에게만 보여주고 로그에는 늘 남긴다.
-): Promise<{ ok: boolean; html?: string; error?: string; status?: number; snippet?: string }> {
+): Promise<{ ok: boolean; html?: string; error?: string; status?: number; snippet?: string; /** Bright Data 오류 코드 (x-brd-error-code) */ code?: string }> {
   // 쿠팡은 한국 주소에서 나가게 한다. 나라를 정하지 않으면 해외 주소로 나가는데, 쿠팡이 그걸
   // 막은 화면을 주고 Bright Data는 'expect_element'로 버려 빈 응답이 된다. 한국 주소로 바꾸자
   // 같은 시각에 바로 2MB짜리 정상 화면이 왔다 (2026-11-28, 핫팩·오버핏맨투맨).
@@ -916,7 +916,9 @@ async function fetchViaUnlocker(
   let lastError = "Bright Data 호출 실패";
   let lastStatus: number | undefined;
   let lastSnippet: string | undefined;
+  let lastCode: string | undefined;
   for (let attempt = 0; attempt <= retries; attempt++) {
+    lastCode = undefined;
     if (attempt > 0) await new Promise(r => setTimeout(r, backoffMs * attempt));
     // 응답이 안 오면 여기서 끊는다. 상한이 없으면 Bright Data가 매달릴 때 함수가
     // 5분(maxDuration)까지 붙들려 화면이 그대로 멈춘다 — 리뷰 분석이 그랬다.
@@ -961,6 +963,7 @@ async function fetchViaUnlocker(
           console.warn("[Bright Data] 빈 응답", { target: targetUrl.slice(0, 90), attempt, headers: brd });
         }
         lastStatus = res.status;
+        lastCode = res.headers.get("x-brd-error-code") ?? undefined;
         lastSnippet = (html || "").slice(0, 300);
         // "A global adaptive rate limit has been applied" — Bright Data가 잠깐 쉬라는 것이다. 바로 다시 부르면 또 걸린다
         if (html && /rate limit/i.test(html) && attempt < retries) await new Promise(r => setTimeout(r, 5000));
@@ -978,7 +981,7 @@ async function fetchViaUnlocker(
       clearTimeout(timer);
     }
   }
-  return { ok: false, error: lastError, status: lastStatus, snippet: lastSnippet };
+  return { ok: false, error: lastError, status: lastStatus, snippet: lastSnippet, code: lastCode };
 }
 
 function pick(re: RegExp, s: string): string {
@@ -3232,7 +3235,10 @@ async function handleCron(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: "unauthorized" });
   }
   if (!supabase || !BRIGHTDATA_API_TOKEN) {
-    return res.status(200).json({ ok: false, reason: COUPANG_AUTO_PAUSED ? "쿠팡 정책에 따라 수집 중단 (coupangPolicy.ts)" : "supabase 또는 Bright Data 미설정" });
+    // 일부러 멈춘 것은 실패가 아니다
+    return res.status(200).json(COUPANG_AUTO_PAUSED
+      ? { ok: true, reason: "쿠팡 정책에 따라 수집 중단 (coupangPolicy.ts)" }
+      : { ok: false, reason: "supabase 또는 Bright Data 미설정" });
   }
 
   // 저장 공간 정리 — 캐시 30일, 리뷰 관측 기록 90일 보존 (무한 성장 방지)
@@ -3251,28 +3257,36 @@ async function handleCron(req: VercelRequest, res: VercelResponse) {
   } catch { /* 테이블 미생성 시 무시 */ }
   const keywords = [...new Set([...rankKws, ...(favs || []).map(f => String(f.keyword))])];
 
-  // 형평성: 캐시가 없거나 가장 오래된 키워드부터 수집 — 관심 키워드 전체가 순환된다
+  // 형평성: 시도한 지 가장 오래된 키워드부터 — 관심 키워드 전체가 순환된다
+  //
+  // 예전에는 '모은' 지 오래된 것부터 돌았다. 쿠팡이 막아 실패한 키워드는 늘 가장 오래된 것으로 남으므로,
+  // 같은 키워드 한두 개가 매일 밤 맨 앞에서 시간을 다 쓰고 나머지는 차례가 오지 않았다
+  // (2026-12에 137개 중 하루 평균 1~2개만 모였다). 그래서 실패해도 시도한 때를 적어 두고 맨 뒤로 보낸다.
   const keyOf = (kw: string) => `cp:v5:${kw.replace(/\s+/g, "")}`;
+  const tryKeyOf = (kw: string) => `cron-try:v1:${kw.replace(/\s+/g, "")}`;
   // 키워드가 수백 개면 .in()이 주소 상한을 넘어 요청이 통째로 거부된다.
   // 그러면 ageMap이 비고, 아래 20시간 건너뛰기가 함께 죽어 스무 분 전에
   // 수집한 키워드를 매번 다시 긁는다. 한 번 긁을 때마다 실제 돈이 나간다.
   // 나눠서 부르고, 몇 조각이 실패했는지 남긴다.
   const ageMap = new Map<string, number>();
   const ageRes = await selectIn<{ cache_key: string; created_at: string }>(
-    keywords.map(keyOf),
+    keywords.flatMap(kw => [keyOf(kw), tryKeyOf(kw)]),
     chunk => supabase!.from("sourcing_cache").select("cache_key, created_at").in("cache_key", chunk),
   );
   for (const r of ageRes.rows) ageMap.set(r.cache_key, new Date(r.created_at).getTime());
   if (ageRes.failedChunks > 0) {
     console.error("[소싱 크론] 캐시 나이 조회 일부 실패", { failedChunks: ageRes.failedChunks });
   }
-  keywords.sort((a, b) => (ageMap.get(keyOf(a)) ?? 0) - (ageMap.get(keyOf(b)) ?? 0));
+  const lastTried = (kw: string) => Math.max(ageMap.get(keyOf(kw)) ?? 0, ageMap.get(tryKeyOf(kw)) ?? 0);
+  keywords.sort((a, b) => lastTried(a) - lastTried(b));
 
   // 시간 기반 상한: 60초 제한 안에서 최대한 수집 (구 6개 고정 → 보통 10개 이상 처리)
   const cronStart = Date.now();
   const CRON_BUDGET_MS = 45_000;
   const CRON_MAX = 15;
   let crawled = 0;
+  let failed = 0;
+  let blocked = false;
   const results: string[] = [];
   for (const kw of keywords) {
     if (crawled >= CRON_MAX || Date.now() - cronStart > CRON_BUDGET_MS) break;
@@ -3281,7 +3295,11 @@ async function handleCron(req: VercelRequest, res: VercelResponse) {
     if (cachedAt && Date.now() - cachedAt < 20 * 3600 * 1000) continue; // 오늘 이미 수집됨
     const url = coupangSearchUrl(kw);
     const result = await fetchViaUnlocker(url, 1, 20000, { userId: null, feature: "sourcing-cron" });
-    if (!result.ok) { results.push(`${kw}: 실패`); continue; }
+    // Bright Data가 '성공률이 낮아 쿠팡 요청을 잠시 막았다'고 한다. 더 불러도 전부 거절되고 요청마다 돈이 나간다.
+    // 이 키워드는 시도한 것으로 치지 않는다 — 내일 다시 맨 앞에서 한다
+    if (result.code === "sr_rate_limit_browser") { blocked = true; break; }
+    await cacheSet(tryKeyOf(kw), { ok: result.ok });
+    if (!result.ok) { failed++; results.push(`${kw}: 실패`); continue; }
     const p = parseCoupangSearch(result.html!);
     if (p.products.length >= 5) {
       await cacheSet(cacheKey, { products: p.products, totalCount: p.totalCount });
@@ -3290,6 +3308,7 @@ async function handleCron(req: VercelRequest, res: VercelResponse) {
       crawled++;
       results.push(`${kw}: ${p.products.length}개`);
     } else {
+      failed++;
       results.push(`${kw}: 파싱 ${p.products.length}개`);
     }
   }
@@ -3301,7 +3320,12 @@ async function handleCron(req: VercelRequest, res: VercelResponse) {
     try { weeklyMails = await sendWeeklyDigest(); } catch { /* 동일 */ }
   }
 
-  return res.status(200).json({ ok: true, totalFavorites: keywords.length, crawled, results, alertMails, weeklyMails });
+  return res.status(200).json({
+    // 하나도 못 모았으면 돌기는 했어도 할 일을 못 한 것이다 — 관리자 [시스템 상태]에 실패로 남는다 (runCron)
+    ok: crawled > 0 || (failed === 0 && !blocked),
+    reason: `수집 ${crawled} · 실패 ${failed} · 등록 ${keywords.length}개${blocked ? " · Bright Data가 쿠팡 요청을 잠시 막음" : ""}`,
+    totalFavorites: keywords.length, crawled, tried: crawled + failed, results, alertMails, weeklyMails,
+  });
 }
 
 /**

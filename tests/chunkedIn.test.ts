@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { selectIn, runIn } from '../src/lib/chunkedIn.ts';
+import { selectPaged, selectIn, runIn } from '../src/lib/chunkedIn.ts';
 
 test('조각으로 나눠 부르고 결과를 이어 붙인다', async () => {
   const seen: string[][] = [];
@@ -76,4 +76,16 @@ test('runIn: 실행만 하고 실패 조각 수를 돌려준다', async () => {
   }, 10);
   assert.equal(seen.length, 3);
   assert.equal(failed, 1);
+});
+
+test('1,000줄이 넘어도 끝까지 읽는다', async () => {
+  const all = Array.from({ length: 2305 }, (_, i) => i);
+  const asked: number[] = [];
+  const r = await selectPaged<number>(async (from, to) => { asked.push(from); return { data: all.slice(from, to + 1) }; });
+  assert.deepEqual([r.rows.length, r.error, asked], [2305, null, [0, 1000, 2000]]);
+});
+
+test('읽다가 실패하면 일부만 읽은 것을 숨기지 않는다', async () => {
+  const r = await selectPaged<number>(async from => (from === 0 ? { data: Array(1000).fill(1) } : { data: null, error: '끊김' }));
+  assert.equal(r.error, '끊김');
 });
