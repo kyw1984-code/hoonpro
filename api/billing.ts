@@ -454,8 +454,13 @@ class UserError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-/** 토스가 이만큼 답이 없으면 끊는다. 상한이 없으면 함수가 통째로 시간 초과로 죽어 기록도 못 남긴다 */
-const TOSS_TIMEOUT_MS = 30_000;
+/**
+ * 토스가 이만큼 답이 없으면 끊는다. 상한이 없으면 함수가 통째로 시간 초과로 죽어 기록도 못 남긴다.
+ * 자동결제 승인은 60초까지 걸릴 수 있다고 토스가 안내한다. 그보다 먼저 끊으면 되던 결제가 '모름'이 된다.
+ */
+const TOSS_TIMEOUT_MS = 60_000;
+/** 조회는 오래 걸릴 일이 없다. 답이 없으면 '모름'으로 두고 나중에 다시 묻는다 */
+const TOSS_LOOKUP_TIMEOUT_MS = 20_000;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 async function tossIssueBillingKey(authKey: string, customerKey: string) {
@@ -540,7 +545,7 @@ type TossLookup =
 async function tossLookupOrder(orderId: string): Promise<TossLookup> {
   try {
     const r = await fetch(`${TOSS_API}/v1/payments/orders/${encodeURIComponent(orderId)}`, {
-      headers: tossHeaders(), signal: AbortSignal.timeout(TOSS_TIMEOUT_MS),
+      headers: tossHeaders(), signal: AbortSignal.timeout(TOSS_LOOKUP_TIMEOUT_MS),
     });
     if (r.status === 404) return { state: 'none' };
     if (!r.ok) return { state: 'unknown' };
@@ -556,13 +561,14 @@ async function tossLookupOrder(orderId: string): Promise<TossLookup> {
   }
 }
 
-/** 응답을 받지 못했을 때 같은 요청을 다시 보내는 간격 */
+/** 응답을 받지 못했을 때 같은 요청을 다시 보내는 간격. 첫 요청부터 이만큼 지났으면 더 보내지 않는다 — 한 건이 2분 반을 넘지 않게 */
 const TOSS_RETRY_MS = [1_500, 4_000];
+const TOSS_RETRY_UNTIL_MS = 70_000;
 /**
  * 청구를 시작한 지 이만큼 지나기 전에는 '그런 결제 없음'이라는 답을 믿지 않는다.
- * 다른 창에서 보낸 청구가 아직 처리 중일 수 있다 (tossCharge는 길면 95초쯤 다시 묻는다).
+ * 토스가 아직 처리 중일 수 있다 (tossCharge의 마지막 요청은 시작한 지 2분 15초 뒤에야 끝날 수 있다).
  */
-const IN_FLIGHT_MS = 120_000;
+const IN_FLIGHT_MS = 180_000;
 
 /**
  * 카드에 청구한다. 응답을 받지 못했으면 같은 주문 번호로 다시 묻는다.
@@ -571,9 +577,10 @@ const IN_FLIGHT_MS = 120_000;
  * 토스는 그 결과를 그대로 돌려준다. 그래도 모르면 주문 번호로 조회해 보고, 끝내 모르면 uncertain으로 돌려준다.
  */
 async function tossCharge(...args: Parameters<typeof tossChargeOnce>): Promise<ChargeResult> {
+  const startedAt = Date.now();
   let r = await tossChargeOnce(...args);
   for (const wait of TOSS_RETRY_MS) {
-    if (r.ok || !r.uncertain) break;
+    if (r.ok || !r.uncertain || Date.now() - startedAt > TOSS_RETRY_UNTIL_MS) break;
     await sleep(wait);
     r = await tossChargeOnce(...args);
   }
@@ -587,7 +594,7 @@ async function tossCharge(...args: Parameters<typeof tossChargeOnce>): Promise<C
 async function tossIsCanceled(paymentKey: string, amount?: number): Promise<boolean> {
   try {
     const r = await fetch(`${TOSS_API}/v1/payments/${encodeURIComponent(paymentKey)}`, {
-      headers: tossHeaders(), signal: AbortSignal.timeout(TOSS_TIMEOUT_MS),
+      headers: tossHeaders(), signal: AbortSignal.timeout(TOSS_LOOKUP_TIMEOUT_MS),
     });
     const p: any = await r.json();
     return r.ok && (p.status === 'CANCELED' || (amount !== undefined && Number(p.totalAmount) - Number(p.balanceAmount) >= amount));
@@ -609,8 +616,10 @@ async function tossCancelPayment(
   paymentKey: string, reason: string, cancelAmount: number | undefined, idempotencyKey: string,
 ): Promise<{ ok: boolean; message?: string }> {
   const key = cancelAmount ? idempotencyKey : `${idempotencyKey}:${Date.now()}`;
+  const startedAt = Date.now();
   let message = '환불 처리에 실패했습니다.';
   for (const wait of [0, ...TOSS_RETRY_MS]) {
+    if (Date.now() - startedAt > TOSS_RETRY_UNTIL_MS) break;
     if (wait) await sleep(wait);
     try {
       const res = await fetch(`${TOSS_API}/v1/payments/${encodeURIComponent(paymentKey)}/cancel`, {
@@ -1352,7 +1361,7 @@ async function subscribe(user: any, req: VercelRequest, res: VercelResponse) {
 }
 
 const FIRST_PAYMENT_WAITING =
-  '결제 결과를 확인하는 중입니다. 두 번 결제되지 않도록 잠시 막아 두었습니다. 1~2분 뒤 다시 신청해주세요 — 이미 결제됐다면 추가 결제 없이 바로 시작됩니다.';
+  '결제 결과를 확인하는 중입니다. 두 번 결제되지 않도록 잠시 막아 두었습니다. 3분쯤 뒤 다시 신청해주세요 — 이미 결제됐다면 추가 결제 없이 바로 시작됩니다.';
 
 /** 쿠폰 사용 기록 (CI 기준 1인 1회 어뷰징 차단) */
 async function recordCouponUse(
@@ -1808,6 +1817,17 @@ async function tossWebhook(req: VercelRequest, res: VercelResponse) {
 
 // ── 크론: 결제일 청구 + 사전 고지 ─────────────────────────
 
+/**
+ * 크론이 이만큼 돌았으면 토스에 묻는 일을 새로 시작하지 않는다. 토스가 아예 답하지 않으면 한 건에 2분 반까지 걸려
+ * (tossCharge), 몇 건만 겹쳐도 함수 제한 시간 300초를 넘긴다 — 그러면 AI 김선생 청구도, 운영 요약 메일도,
+ * 실행 기록도 없이 죽는다. 못 한 청구는 결제일이 그대로 남아 다음 날 맨 먼저 한다.
+ */
+const CRON_TOSS_BUDGET_MS = 120_000;
+
+async function reportPostponed(source: string, count: number): Promise<void> {
+  if (count > 0) await logSystemError(source, `토스 응답이 늦어 구독 ${count}건을 오늘 청구하지 못했습니다 — 내일 먼저 청구합니다`);
+}
+
 async function chargeDue(req: VercelRequest, res: VercelResponse) {
   const cronSecret = (process.env.CRON_SECRET || '').trim();
   const bearer = req.headers.authorization;
@@ -1816,6 +1836,8 @@ async function chargeDue(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
+  const startedAt = Date.now();
+  const hasTime = () => Date.now() - startedAt < CRON_TOSS_BUDGET_MS;
   const today = kstToday();
   const summary = { charged: 0, failed: 0, canceled: 0, notified: 0 };
 
@@ -1896,8 +1918,10 @@ async function chargeDue(req: VercelRequest, res: VercelResponse) {
     .from('subscriptions')
     .select('*, users(email, name), plans!inner(id, name, price, interval)')
     .in('status', ['trial', 'active', 'past_due'])
-    .lte('next_billing_at', today);
+    .lte('next_billing_at', today)
+    .order('next_billing_at');
 
+  let postponed = 0;
   for (const sub of due ?? []) {
     const u = (sub as any).users, p = (sub as any).plans;
 
@@ -1913,6 +1937,7 @@ async function chargeDue(req: VercelRequest, res: VercelResponse) {
       await supabase.from('subscriptions').update({ status: 'paused', next_billing_at: null }).eq('id', sub.id);
       continue;
     }
+    if (!hasTime()) { postponed++; continue; }
     // 한 구독의 실패가 나머지를 멈추면 안 된다. 예전에는 복호화가 안 되는
     // 결제키 하나가 예외를 던져 그 뒤 구독자가 아무도 청구되지 않았고,
     // 오래된 행 정리와 일일 운영 보고 메일까지 함께 건너뛰었다. 다음 날도
@@ -1934,9 +1959,12 @@ async function chargeDue(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  summary.failed += postponed;
+  await reportPostponed('정기결제', postponed);
+
   // 결과를 받지 못한 결제 정리 — 다시 신청하러 오지 않은 사람 몫
   try {
-    await sweepUnsettled('payments', 'subscriptions', settleFirstPayment);
+    await sweepUnsettled('payments', 'subscriptions', settleFirstPayment, hasTime);
   } catch (e: any) {
     await logSystemError('첫 결제', '결과를 모르는 결제를 정리하는 중 오류', { detail: e?.message ?? String(e) });
   }
@@ -1944,7 +1972,7 @@ async function chargeDue(req: VercelRequest, res: VercelResponse) {
   // AI 김선생 구독도 같은 크론에서 청구한다. 여기서 무엇이 터져도 훈프로 쪽은 이미 끝났다.
   let aikim: Record<string, number> | { error: string } = {};
   try {
-    aikim = await chargeAikimDue(today);
+    aikim = await chargeAikimDue(today, hasTime);
   } catch (e: any) {
     aikim = { error: e?.message ?? String(e) };
     await logSystemError('AI 김선생 결제', 'AI 김선생 정기결제 처리 중 오류', { detail: e?.message ?? String(e) });
@@ -1963,11 +1991,14 @@ async function chargeDue(req: VercelRequest, res: VercelResponse) {
  *   그 밖             기록을 맞추고, 돈과 이용이 어긋나면 사람이 정하게 오류 기록에 남긴다.
  *                     끝난 구독인데 결제됐거나(환불할지) 이용 중인데 결제되지 않은 경우다
  */
-async function sweepUnsettled(table: PayTable, subs: 'subscriptions' | 'aikim_subscriptions', settle: (sub: any) => Promise<string>): Promise<void> {
+async function sweepUnsettled(
+  table: PayTable, subs: 'subscriptions' | 'aikim_subscriptions', settle: (sub: any) => Promise<string>, hasTime: () => boolean,
+): Promise<void> {
   const { data: rows } = await supabase.from(table).select('*')
     .eq('status', 'failed').eq('fail_reason', UNSETTLED_REASON)
     .lt('created_at', new Date(Date.now() - 10 * 60_000).toISOString()).limit(50);
   for (const row of rows ?? []) {
+    if (!hasTime()) return;
     const { data: sub } = row.subscription_id
       ? await supabase.from(subs).select('*').eq('id', row.subscription_id).maybeSingle()
       : { data: null };
@@ -3027,7 +3058,7 @@ async function aikimSubscribe(req: VercelRequest, res: VercelResponse) {
 }
 
 const AIKIM_PAYMENT_WAITING =
-  '결제 결과를 확인하는 중입니다. 두 번 결제되지 않도록 잠시 막아 두었습니다. 1~2분 뒤 다시 신청해 주세요 — 이미 결제됐다면 추가 결제 없이 바로 시작됩니다.';
+  '결제 결과를 확인하는 중입니다. 두 번 결제되지 않도록 잠시 막아 두었습니다. 3분쯤 뒤 다시 신청해 주세요 — 이미 결제됐다면 추가 결제 없이 바로 시작됩니다.';
 
 /** 구독 한 달치 주문 */
 function aikimOrder(sub: any, planId: 'lite' | 'pro'): ChargeOrder {
@@ -3520,7 +3551,7 @@ async function aikimCreditRefundEmail(o: CreditOrder, to?: string) {
  *   refunding·revoked   멈춘 환불 잇기 (회수 확인 → 카드 취소)
  * 방금 요청이 처리 중인 주문과 겹치지 않게 10분 넘게 그대로인 것만 본다.
  */
-async function sweepAikimCredits(): Promise<Record<string, number>> {
+async function sweepAikimCredits(hasTime: () => boolean): Promise<Record<string, number>> {
   const out = { creditsGranted: 0, creditsWaiting: 0, creditsRefunded: 0 };
   const deps = creditDeps();
   const { data: rows, error } = await supabase.from('aikim_credit_orders').select('*')
@@ -3529,6 +3560,7 @@ async function sweepAikimCredits(): Promise<Record<string, number>> {
     .order('created_at', { ascending: true }).limit(100);
   if (error) return out; // 표가 아직 없다 (DB 변경 전) — 건너뛴다
   for (const row of (rows ?? []) as CreditOrder[]) {
+    if (!hasTime()) break;
     try {
       if (row.status === 'refunding' || row.status === 'revoked') {
         const r = await resumeCreditRefund(deps, row);
@@ -3564,7 +3596,7 @@ async function adminAikimCreditResend(req: VercelRequest, res: VercelResponse) {
 }
 
 /** 매일 크론 — 결제 7일 전 고지, 결제일 청구, 해지 예약 종료, 못 알린 상태 다시 알리기 */
-async function chargeAikimDue(today: string): Promise<Record<string, number>> {
+async function chargeAikimDue(today: string, hasTime: () => boolean): Promise<Record<string, number>> {
   const out: Record<string, number> = { notified: 0, charged: 0, failed: 0, ended: 0, resynced: 0 };
   if (!aikimSecret()) return out;
 
@@ -3592,7 +3624,8 @@ async function chargeAikimDue(today: string): Promise<Record<string, number>> {
 
   // 2) 결제일이 된 구독
   const { data: due } = await supabase.from('aikim_subscriptions').select('*')
-    .in('status', ['active', 'past_due']).lte('next_billing_at', today);
+    .in('status', ['active', 'past_due']).lte('next_billing_at', today).order('next_billing_at');
+  let postponed = 0;
   for (const sub of due ?? []) {
     try {
       if (sub.cancel_at_period_end) {
@@ -3606,6 +3639,7 @@ async function chargeAikimDue(today: string): Promise<Record<string, number>> {
         await aikimNotify(after, 'paused');
         continue;
       }
+      if (!hasTime()) { postponed++; continue; }
       const r = await aikimCharge(sub);
       r.ok ? out.charged++ : out.failed++;
     } catch (e: any) {
@@ -3616,9 +3650,12 @@ async function chargeAikimDue(today: string): Promise<Record<string, number>> {
     }
   }
 
+  out.failed += postponed;
+  await reportPostponed('AI 김선생 결제', postponed);
+
   // 결과를 받지 못한 결제 정리 — 다시 신청하러 오지 않은 사람 몫
   try {
-    await sweepUnsettled('aikim_payments', 'aikim_subscriptions', settleAikimFirstPayment);
+    await sweepUnsettled('aikim_payments', 'aikim_subscriptions', settleAikimFirstPayment, hasTime);
   } catch (e: any) {
     await logSystemError('AI 김선생 결제', '결과를 모르는 결제를 정리하는 중 오류', { detail: e?.message ?? String(e) });
   }
@@ -3635,7 +3672,7 @@ async function chargeAikimDue(today: string): Promise<Record<string, number>> {
 
   // 4) 추가 크레딧 — 못 보낸 지급 알림, 끝을 못 본 결제·환불. 여기서 터져도 위 구독 처리는 이미 끝났다
   try {
-    Object.assign(out, await sweepAikimCredits());
+    Object.assign(out, await sweepAikimCredits(hasTime));
   } catch (e: any) {
     await logSystemError('AI 김선생 결제', '추가 크레딧 주문 정리 중 오류', { detail: e?.message ?? String(e) });
   }

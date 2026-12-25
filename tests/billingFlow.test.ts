@@ -186,6 +186,34 @@ test('방금 보낸 청구를 아직 찾을 수 없으면 새로 청구하지 �
   assert.deepEqual([charged(), toss.asked.length, sub.status, sub.next_billing_at], [0, 0, 'past_due', day(1)]);
 });
 
+test('토스가 매달려 있는 밤에도 크론은 제한 시간 안에 끝난다 — 못 한 청구는 다음 날 먼저 한다', async () => {
+  const today = day(); // 아래에서 시계가 몇 분 앞으로 간다. 자정 직전에 돌면 날짜가 바뀐다
+  for (let i = 0; i < 5; i++) {
+    table('users').push({ id: `u${i}`, email: `u${i}@example.com`, name: '회원' });
+    subscription({ id: `s${i}`, user_id: `u${i}`, next_billing_at: day(-i) });
+  }
+  Object.assign(toss, { net: 'dead', hangMs: 25_000 });
+  assert.equal((await nightly()).status, 200);
+  assert.deepEqual(table('payments').map(p => p.subscription_id), ['s4', 's3']); // 밀린 지 오래된 것부터
+  assert.deepEqual(table('subscriptions').filter(s => s.next_billing_at <= today).map(s => s.id), ['s0', 's1', 's2']);
+  assert.ok(table('system_errors').some(e => /3건을 오늘 청구하지 못했습니다/.test(e.message)));
+  assert.match(mailsTo('ops@example.com')[0], /확인 필요/);
+});
+
+test('토스가 요청마다 끝까지 답하지 않아도 새벽 작업은 함수 제한 시간 300초를 넘기지 않는다', async () => {
+  for (let i = 0; i < 3; i++) {
+    table('users').push({ id: `u${i}`, email: `u${i}@example.com`, name: '회원' });
+    subscription({ id: `s${i}`, user_id: `u${i}` });
+  }
+  await kimSubscribe();
+  kimDue();
+  Object.assign(toss, { net: 'dead', hangMs: 60_000 });
+  const startedAt = Date.now();
+  await nightly();
+  assert.ok(Date.now() - startedAt < 280_000, `${Date.now() - startedAt}ms`);
+  assert.ok(table('system_errors').some(e => e.area === 'AI 김선생 결제' && /1건을 오늘 청구하지 못했습니다/.test(e.message)));
+});
+
 test('결과를 확인 중인 구독에는 결제 예정 안내를 보내지 않는다', async () => {
   subscription();
   toss.net = 'lose-all';

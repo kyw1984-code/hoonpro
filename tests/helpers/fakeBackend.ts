@@ -27,6 +27,10 @@ delete process.env.SOLAPI_API_KEY; // 운영자 문자는 보내지 않는다
 const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = ((fn: any, ms?: number, ...a: any[]) => realSetTimeout(fn, (ms ?? 0) >= 1000 ? 1 : ms, ...a)) as any;
 
+let skewMs = 0;
+const realNow = Date.now;
+Date.now = () => realNow() + skewMs;
+
 export type Row = Record<string, any>;
 let db: Record<string, Row[]> = {};
 export const table = (name: string): Row[] => (db[name] ??= []);
@@ -45,6 +49,8 @@ export const toss = {
   net: 'up' as 'up' | 'lose-once' | 'lose-all' | 'dead',
   /** 토스가 500으로 답한다. before 처리하지 않고 · after 처리는 하고 */
   broken: null as null | 'before' | 'after',
+  /** 토스에 물을 때마다 흐르는 시간 — 답하지 않고 매달려 있는 상황 */
+  hangMs: 0,
   /** 멱등키 → 첫 답 */
   replies: new Map<string, { status: number; body: any }>(),
   /** 카드사가 거절할 이유. null이면 승인 */
@@ -172,6 +178,7 @@ function fakeDb(url: URL, method: string, headers: Headers, body: any): Response
 function fakeToss(url: URL, headers: Headers, body: any): Response {
   const lost = () => new Error('socket hang up');
   const path = url.pathname;
+  skewMs += toss.hangMs;
   if (path.endsWith('/authorizations/issue')) {
     if (toss.issueDown) throw lost();
     if (toss.issueError) return reply(400, { code: 'INVALID_CARD', message: toss.issueError });
@@ -247,7 +254,8 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
 export function reset(): void {
   db = {};
   for (const k of Object.keys(failPatches)) delete failPatches[k];
-  Object.assign(toss, { net: 'up', broken: null, decline: null, issueError: null, issueDown: false, asked: [], cancels: 0 });
+  skewMs = 0;
+  Object.assign(toss, { net: 'up', broken: null, hangMs: 0, decline: null, issueError: null, issueDown: false, asked: [], cancels: 0 });
   toss.approved.clear(); toss.replies.clear();
   mails.length = 0; notices.length = 0;
   Object.assign(crawl, { asked: [], code: 'coupang_error403' });
