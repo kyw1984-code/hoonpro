@@ -156,6 +156,17 @@ test('연간 환불이 토스 오류로 안 됐으면 바로 다시 할 수 있�
   assert.deepEqual([sub.status, toss.cancels], ['canceled', 1]);
 });
 
+test('연간 환불이 처리됐는데 끝까지 답을 못 받았어도, 다시 누를 때 두 번 돌려주지 않는다', async () => {
+  const sub = subscription({ plan_id: 'yearly', next_billing_at: day(165) });
+  const pay = payment({ amount: 547_800, supply_amount: 498_000, vat_amount: 49_800, approved_at: daysAgo(200), created_at: daysAgo(200) });
+  toss.onCancel = () => { toss.net = 'lose-all'; }; // 취소는 처리됐는데 그 뒤로 토스가 답하지 않는다
+  assert.equal((await billing('refund', {}, memberToken())).status, 502);
+  assert.equal(sub.status, 'active');
+  Object.assign(toss, { net: 'up', onCancel: null });
+  assert.equal((await billing('refund', {}, memberToken())).status, 200);
+  assert.deepEqual([sub.status, pay.status, toss.cancels], ['canceled', 'partial_refund', 1]);
+});
+
 test('해지를 저장하지 못했으면 됐다고 하지 않는다', async () => {
   const sub = subscription({ next_billing_at: day(20) });
   patchFate.subscriptions = 'x';
@@ -504,6 +515,10 @@ test('거절된 첫 결제 뒤에 구독을 닫지 못하면 알린다', async (
 
 test('창을 둘 열고 신청해도 한 번만 결제된다', async () => {
   subscription({ status: 'canceled', next_billing_at: null, current_period_end: daysAgo(60), updated_at: daysAgo(60) });
+  // 두 요청이 모두 '끝난 구독'이라고 읽은 뒤에 카드 등록으로 넘어가게 한다
+  let arrived = 0, open = () => {};
+  const bothRead = new Promise<void>(r => { open = r; });
+  toss.onIssue = async () => { if (++arrived === 2) open(); await bothRead; };
   const both = await Promise.all([subscribe(), subscribe()]);
   assert.deepEqual([both.map(r => r.status).sort(), charged()], [[200, 409], 1]);
 });

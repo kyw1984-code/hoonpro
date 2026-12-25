@@ -49,8 +49,10 @@ export const toss = {
   net: 'up' as 'up' | 'lose-once' | 'lose-all' | 'dead',
   /** 토스가 500으로 답한다. before 처리하지 않고 · after 처리는 하고 */
   broken: null as null | 'before' | 'after',
-  /** 청구 요청이 올 때마다 부른다 — 그 사이에 다른 일이 생기는 상황 */
+  /** 청구·취소·카드 등록 요청이 올 때마다 부른다 — 그 사이에 다른 일이 생기는 상황 */
   onCharge: null as null | (() => void),
+  onCancel: null as null | (() => void),
+  onIssue: null as null | (() => Promise<void>),
   /** 토스에 물을 때마다 흐르는 시간 — 답하지 않고 매달려 있는 상황 */
   hangMs: 0,
   /** 멱등키 → 첫 답 */
@@ -193,6 +195,7 @@ function fakeToss(url: URL, headers: Headers, body: any): Response {
   // 청구와 취소는 멱등키로 가린다. 조회는 늘 지금 상태를 준다
   const posting = path.startsWith('/v1/billing/') || path.endsWith('/cancel');
   if (path.startsWith('/v1/billing/')) { toss.asked.push(body.orderId); toss.onCharge?.(); }
+  if (path.endsWith('/cancel')) toss.onCancel?.();
   const key = posting ? headers.get('Idempotency-Key') : null;
   const answer = (key && toss.replies.get(key)) || tossAnswer(path, body);
   if (key) toss.replies.set(key, answer);
@@ -241,7 +244,10 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   const method = String(init.method ?? 'GET').toUpperCase();
   const body = init.body ? JSON.parse(String(init.body)) : null;
   if (url.host === 'db.test') return fakeDb(url, method, new Headers(init.headers ?? {}), body);
-  if (url.host === 'api.tosspayments.com') return fakeToss(url, new Headers(init.headers ?? {}), body);
+  if (url.host === 'api.tosspayments.com') {
+    if (url.pathname.endsWith('/authorizations/issue')) await toss.onIssue?.();
+    return fakeToss(url, new Headers(init.headers ?? {}), body);
+  }
   if (url.host === 'api.resend.com') { mails.push({ to: body.to[0], subject: body.subject, html: body.html }); return reply(200, { id: 'mail' }); }
   if (url.host === 'api.brightdata.com') {
     crawl.asked.push(new URL(body.url).searchParams.get('q')!);
@@ -259,7 +265,7 @@ export function reset(): void {
   db = {};
   for (const k of Object.keys(patchFate)) delete patchFate[k];
   skewMs = 0;
-  Object.assign(toss, { net: 'up', broken: null, onCharge: null, hangMs: 0, decline: null, issueError: null, issueDown: false, asked: [], cancels: 0 });
+  Object.assign(toss, { net: 'up', broken: null, onCharge: null, onCancel: null, onIssue: null, hangMs: 0, decline: null, issueError: null, issueDown: false, asked: [], cancels: 0 });
   toss.approved.clear(); toss.replies.clear();
   mails.length = 0; notices.length = 0;
   Object.assign(crawl, { asked: [], code: 'coupang_error403' });
