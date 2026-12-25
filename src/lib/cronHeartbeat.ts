@@ -106,12 +106,14 @@ const KEEP_DAYS = 14;
 /**
  * 크론 한 번을 감싸 실행 기록을 남긴다.
  *
- * 기록 쓰기를 기다리지 않고 넘어가면 안 된다. 서버리스 함수는 응답을 보낸
- * 뒤 곧바로 얼어붙어서, 기다리지 않은 쓰기는 그냥 사라진다 — 크론은 돌았는데
- * 화면에는 '한 번도 안 돌았습니다'로 남는다.
+ * 응답은 기록을 쓴 다음에 보낸다. 서버리스 함수는 응답을 보내는 순간 얼어붙을 수 있어,
+ * 그 뒤에 하는 일은 다음 요청이 올 때까지 멈추거나 사라진다. 예전에는 응답부터 보내고 기록을
+ * 썼다 — 기다리기는 했지만 소용이 없었다. 2026-12-20과 22일 소싱 크론은 끝까지 돌았는데 기록이
+ * 없고, 19일 0시 일일 정리의 마지막 삭제는 30분 뒤 다음 요청이 왔을 때 실행됐다.
  *
  * 응답 본문을 훔쳐보는 이유는 '돌았다'만으로는 부족해서다. 몇 명을 처리했고
- * 오류가 몇 건이었는지가 함께 남아야 화면에서 판단이 된다.
+ * 오류가 몇 건이었는지가 함께 남아야 화면에서 판단이 된다. 본문의 ok가 false면 돌기는 했어도
+ * 할 일을 못 한 것이므로 실패로 적는다.
  */
 export async function runCron<T>(
   supabase: any,
@@ -120,22 +122,33 @@ export async function runCron<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   const startedAt = Date.now();
-  let payload: any = null;
-  const originalJson = res.json.bind(res);
-  res.json = (body: any) => { payload = body; return originalJson(body); };
+  const send = res.json.bind(res);
+  let held: { body: any } | null = null;
+  res.json = (body: any) => { held = { body }; return res; };
+  const payload = (): any => held?.body;
 
   let ok = true;
   let detail: string | null = null;
   try {
     const out = await fn();
-    ok = (res.statusCode ?? 200) < 400;
-    detail = summarize(payload);
+    // 크론 열쇠 없이 온 요청은 크론이 돈 것이 아니다. 기록하면 누구나 '실패'를 쌓을 수 있다
+    if (res.statusCode === 401) return out;
+    ok = (res.statusCode ?? 200) < 400 && payload()?.ok !== false;
+    detail = summarize(payload());
+    await record();
     return out;
   } catch (e: any) {
+    held = null; // 실패 응답은 부른 쪽(핸들러)이 보낸다
     ok = false;
     detail = String(e?.message ?? e).slice(0, 300);
+    await record();
     throw e;
   } finally {
+    res.json = send;
+    if (held) send(payload());
+  }
+
+  async function record(): Promise<void> {
     try {
       await supabase.from('cron_runs').insert({
         job, ok, duration_ms: Date.now() - startedAt, detail,

@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { clampLimit, DEFAULT_FEATURE_LIMITS, parseLimits } from '../src/lib/featureLimits.js';
 import { foldCronHealth } from '../src/lib/cronHeartbeat.js';
+import { selectPaged } from '../src/lib/chunkedIn.js';
 import { createClient } from '@supabase/supabase-js';
 import jwt from 'jsonwebtoken';
 // ESM이라 상대 경로 import에는 확장자가 필요하다. 빠지면 함수가 통째로 죽는다.
@@ -507,15 +508,14 @@ async function handleStats(req: VercelRequest, res: VercelResponse) {
   const period = String(req.query.period ?? '30d');
   const since = startOfPeriod(period);
 
-  let query = supabase
-    .from('api_calls')
-    .select('user_id, feature, model, input_tokens, output_tokens, cost_usd, created_at');
-  if (since) query = query.gte('created_at', since);
-
-  const { data: calls, error } = await query;
+  const { rows, error } = await selectPaged<CallRow>((from, to) => {
+    const query = supabase
+      .from('api_calls')
+      .select('user_id, feature, model, input_tokens, output_tokens, cost_usd, created_at')
+      .order('id').range(from, to);
+    return since ? query.gte('created_at', since) : query;
+  });
   if (error) return res.status(500).json({ error: '서버 오류' });
-
-  const rows: CallRow[] = (calls ?? []) as any;
 
   // 사용자 이름 매핑
   const userIds = Array.from(new Set(rows.map(r => r.user_id).filter(Boolean)));
@@ -819,22 +819,26 @@ async function handleCosts(req: VercelRequest, res: VercelResponse) {
   const monthStart = Date.UTC(kstNow.getUTCFullYear(), kstNow.getUTCMonth(), 1) - 9 * 3600_000;
   const prevMonthStart = Date.UTC(kstNow.getUTCFullYear(), kstNow.getUTCMonth() - 1, 1) - 9 * 3600_000;
 
-  const [{ data: rows }, { data: cfg }, { count: subCount }] = await Promise.all([
-    supabase
+  const [{ rows, error: rowsError }, { data: cfg }, { count: subCount }] = await Promise.all([
+    selectPaged<{ feature: string; model: string; cost_usd: number; created_at: string; user_id: string | null }>((from, to) => supabase
       .from('api_calls')
       .select('feature, model, cost_usd, created_at, user_id')
-      .gte('created_at', new Date(prevMonthStart).toISOString()),
+      .gte('created_at', new Date(prevMonthStart).toISOString())
+      .order('id').range(from, to)),
     supabase.from('app_config').select('value').eq('key', 'fixed_costs').maybeSingle(),
     supabase.from('subscriptions').select('id', { count: 'exact', head: true })
       .in('status', ['trial', 'active', 'past_due']),
   ]);
+
+  // 일부만 읽고 합계를 내면 원가가 적게 나온다. 틀린 숫자보다 오류가 낫다
+  if (rowsError) return res.status(500).json({ error: '비용 기록을 불러오지 못했습니다.' });
 
   const bucket = () => ({ usd: 0, calls: 0, byFeature: {} as Record<string, { usd: number; calls: number }> });
   const today = bucket(), month = bucket(), prevMonth = bucket();
   const byModel: Record<string, { usd: number; calls: number }> = {};
   const byUser: Record<string, number> = {};
 
-  for (const r of rows ?? []) {
+  for (const r of rows) {
     const t = new Date(r.created_at).getTime();
     const usd = Number(r.cost_usd || 0);
     const feature = r.feature || '(미분류)';
@@ -970,10 +974,12 @@ async function handleLimits(req: VercelRequest, res: VercelResponse) {
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
   const sinceDate = new Date(Date.now() - 30 * 86400_000 + 9 * 3600_000).toISOString().slice(0, 10);
 
-  const [{ data: cfg }, { data: calls }, { data: usage }] = await Promise.all([
+  const [{ data: cfg }, { rows: calls }, { rows: usage }] = await Promise.all([
     supabase.from('app_config').select('value').eq('key', 'feature_limits').maybeSingle(),
-    supabase.from('api_calls').select('feature, cost_usd').gte('created_at', since),
-    supabase.from('feature_usage').select('feature, call_count').gte('date', sinceDate),
+    selectPaged<{ feature: string; cost_usd: number }>((from, to) =>
+      supabase.from('api_calls').select('feature, cost_usd').gte('created_at', since).order('id').range(from, to)),
+    selectPaged<{ feature: string; call_count: number }>((from, to) =>
+      supabase.from('feature_usage').select('feature, call_count').gte('date', sinceDate).order('date').order('user_id').order('feature').range(from, to)),
   ]);
 
   let stored: Record<string, any> = {};
@@ -981,12 +987,12 @@ async function handleLimits(req: VercelRequest, res: VercelResponse) {
 
   // 실측 단가 = (해당 기능이 30일간 쓴 비용) ÷ (같은 기간 소모한 한도 횟수)
   const costUsd: Record<string, number> = {};
-  for (const c of calls ?? []) {
+  for (const c of calls) {
     const k = limitKeyOfCall(c.feature || '');
     costUsd[k] = (costUsd[k] || 0) + Number(c.cost_usd || 0);
   }
   const units: Record<string, number> = {};
-  for (const u of usage ?? []) {
+  for (const u of usage) {
     units[u.feature] = (units[u.feature] || 0) + (Number(u.call_count) || 0);
   }
 

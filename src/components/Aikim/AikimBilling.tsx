@@ -8,6 +8,7 @@ import {
   aikimCall, consumeAikimReturn, startAikimCard, takeTicket,
   type AikimCreditOrderView, type AikimCreditQuote, type AikimInfo,
 } from '../../lib/aikimBilling';
+import { isUnsettled } from '../../lib/billingSafety';
 import { withVat } from '../../lib/vat';
 import './aikim.css';
 
@@ -528,13 +529,14 @@ export function AikimBilling() {
               <li key={i} className="flex items-center justify-between gap-3 py-2.5">
                 <div className="min-w-0">
                   <p>{p.order_name}</p>
-                  <p className="text-xs ak-faint">{fmtDate(p.approved_at ?? p.created_at)}{p.status === 'failed' && p.fail_reason ? ` · ${p.fail_reason}` : ''}</p>
+                  <p className="text-xs ak-faint">{fmtDate(p.approved_at ?? p.created_at)}{p.status === 'failed' && p.fail_reason && !isUnsettled(p) ? ` · ${p.fail_reason}` : ''}</p>
                 </div>
                 <div className="shrink-0 text-right">
                   <p className={`ak-num font-semibold ${p.status === 'paid' ? '' : 'ak-faint'}`}>{won(p.amount)}</p>
                   <p className="text-xs">
                     {p.status === 'paid'
                       ? (p.receipt_url ? <a className="ak-link" href={p.receipt_url} target="_blank" rel="noreferrer">영수증</a> : <span className="ak-faint">결제 완료</span>)
+                      : isUnsettled(p) ? <span className="ak-badge ak-badge-warn">확인 중</span>
                       : <span className={`ak-badge ${p.status === 'failed' ? 'ak-badge-danger' : ''}`}>{p.status === 'refunded' ? '환불됨' : p.status === 'failed' ? '실패' : p.status}</span>}
                   </p>
                 </div>
