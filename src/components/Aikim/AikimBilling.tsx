@@ -331,9 +331,9 @@ export function AikimBilling() {
     (ret.mode === 'change-card'
       ? aikimCall<{ reactivated: boolean }>('aikim-change-card', ticket, { authKey: ret.authKey, customerKey: ret.customerKey })
           .then(r => setMessage({ text: r.reactivated ? '카드를 바꾸고 결제를 마쳤습니다. 구독이 다시 시작됐습니다.' : '카드를 변경했습니다.', type: 'success' }))
-      : aikimCall<{ synced: boolean }>('aikim-subscribe', ticket, { authKey: ret.authKey, customerKey: ret.customerKey, plan: ret.plan })
+      : aikimCall<{ synced: boolean; recovered?: boolean }>('aikim-subscribe', ticket, { authKey: ret.authKey, customerKey: ret.customerKey, plan: ret.plan })
           .then(r => setMessage({
-            text: r.synced
+            text: r.recovered ? '앞서 하신 결제가 확인되어, 추가 결제 없이 그 요금제로 시작됐습니다.' : r.synced
               ? `결제가 완료됐습니다. ${AIKIM_NAME}으로 돌아가면 바로 쓰실 수 있습니다.`
               : `결제가 완료됐습니다. ${AIKIM_NAME}에 반영되기까지 잠시 걸릴 수 있습니다.`,
             type: 'success',

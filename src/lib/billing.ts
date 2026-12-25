@@ -105,7 +105,7 @@ export interface CouponRedeemResult {
 export const redeemCoupon = (code: string, dryRun = false) =>
   call<CouponRedeemResult>('coupon-redeem', { code, dryRun });
 export const subscribeWithCard = (authKey: string, customerKey: string, planId: string, couponCode?: string) =>
-  call<{ ok: boolean; status: string; nextBillingAt: string }>('subscribe', { authKey, customerKey, planId, couponCode });
+  call<{ ok: boolean; status: string; nextBillingAt: string; /** 앞서 한 결제가 확인되어 추가 결제 없이 시작했다 */ recovered?: boolean }>('subscribe', { authKey, customerKey, planId, couponCode });
 export const cancelSubscription = (reason?: string, reasonDetail?: string) =>
   call<{ ok: boolean; canceledNow: boolean; usableUntil?: string }>('cancel', { reason, reasonDetail });
 export const resumeSubscription = () => call<{ ok: boolean }>('resume');

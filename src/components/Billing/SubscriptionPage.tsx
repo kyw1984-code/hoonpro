@@ -169,7 +169,8 @@ export function SubscriptionPage() {
         })
       : subscribeWithCard(ret.authKey, ret.customerKey, ret.planId ?? 'yearly', ret.couponCode ?? undefined).then(r => {
           setMessage({
-            text: r.status === 'trial' ? '무료 이용이 시작됐습니다!' : '구독이 시작됐습니다!',
+            text: r.recovered ? '앞서 하신 결제가 확인되어, 추가 결제 없이 그 구독으로 시작됐습니다.'
+              : r.status === 'trial' ? '무료 이용이 시작됐습니다!' : '구독이 시작됐습니다!',
             type: 'success',
           });
         });

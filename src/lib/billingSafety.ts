@@ -56,6 +56,23 @@ export function isFirstAttempt(
     && Date.parse(row.created_at) >= Date.parse(sub.current_period_start ?? '');
 }
 
+/** 청구가 길면 3분 가까이 걸린다. 결제 줄은 청구 전에, 이용 기간은 청구 뒤에 적히므로 그만큼 어긋날 수 있다 */
+const SAME_MOMENT_MS = 10 * 60_000;
+
+/**
+ * 이 결제가 지금 이용 기간과 어떤 사이인가.
+ *   before  지난 기간의 결제다 — 환불해도 지금 구독과 상관없다
+ *   opened  지금 이용 기간을 연 결제다
+ *   after   지금 기간이 시작된 뒤에 한 결제인데 아직 기간에 반영되지 않았다
+ */
+export function paymentVsPeriod(
+  sub: { current_period_start?: string | null }, row: { created_at: string },
+): 'before' | 'opened' | 'after' {
+  const gap = Date.parse(row.created_at) - Date.parse(sub.current_period_start ?? '');
+  if (gap < -SAME_MOMENT_MS) return 'before';
+  return gap > SAME_MOMENT_MS ? 'after' : 'opened';
+}
+
 // ── 결제 전 고지 ──────────────────────────────────────────
 
 /** 결제일보다 이만큼 넘게 이르게 보낸 메일은 사전 고지로 치지 않는다 */

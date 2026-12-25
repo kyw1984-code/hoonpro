@@ -6,7 +6,7 @@
  */
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { callHandler, crawl, daysAgo, memberToken, reset, table } from './helpers/fakeBackend.ts';
+import { billing, callHandler, crawl, daysAgo, memberToken, reset, table } from './helpers/fakeBackend.ts';
 
 beforeEach(reset);
 
@@ -62,4 +62,12 @@ test('호출이 1,000건을 넘어도 관리자 비용이 빠짐없이 더해진
   const stats = await callHandler(handler as any, { action: 'stats', period: 'all' }, {}, memberToken(true), 'GET');
   assert.deepEqual([costs.body.month.calls, stats.body.totals.calls], [1305, 1305]);
   assert.equal(stats.body.totals.costUsd.toFixed(2), '13.05');
+});
+
+test('결제가 1,000건을 넘어도 매출이 빠짐없이 더해진다', async () => {
+  for (let i = 0; i < 1305; i++) {
+    table('payments').push({ id: String(i).padStart(5, '0'), order_id: `o${i}`, user_id: 'u', amount: 100, discount: 0, status: 'paid', refunded_amount: 0, created_at: new Date().toISOString() });
+  }
+  const { body } = await billing('admin-revenue', {}, memberToken(true));
+  assert.equal(body.totals.count, 1305);
 });

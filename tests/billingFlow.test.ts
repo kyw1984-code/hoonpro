@@ -7,11 +7,11 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MEMBER, aikim, billing, callHandler, day, daysAgo, failPatches, kstMidnight, mails, mailsTo, memberToken, nightly, notices,
-  reset, sealedKey, table, toss, type Row,
+  MEMBER, aikim, billing, callHandler, day, daysAgo, kstMidnight, mails, mailsTo, memberToken, nightly, notices,
+  patchFate, reset, sealedKey, table, toss, type Row,
 } from './helpers/fakeBackend.ts';
 import { signAikimTicket } from '../src/lib/aikimToken.ts';
-import { UNSETTLED_REASON } from '../src/lib/billingSafety.ts';
+import { UNSETTLED_REASON, paymentVsPeriod } from '../src/lib/billingSafety.ts';
 
 const EMAIL = 'member@example.com';
 beforeEach(() => {
@@ -42,6 +42,29 @@ function payment(fields: Row = {}): Row {
 const subscribe = (extra: Row = {}) => billing('subscribe', { authKey: 'a', customerKey: 'ck2', planId: 'standard', ...extra }, memberToken());
 /** 카드에서 빠진 횟수 (환불한 것 포함) */
 const charged = () => toss.approved.size;
+const alerts = (): string[] => table('system_errors').map(e => e.message);
+/** 토스가 처리는 하는데 답을 하나도 못 주는 동안 */
+async function whileSilent(run: () => Promise<any>) {
+  toss.net = 'lose-all';
+  const r = await run();
+  toss.net = 'up';
+  return r;
+}
+/** 하루가 지났다 — 결제일이 오고, 어제 만든 결제 줄은 하루 묵는다 */
+function nextDay(sub: Row, pays = 'payments') {
+  if (sub.next_billing_at) sub.next_billing_at = day();
+  for (const p of table(pays)) if (Date.now() - Date.parse(p.created_at) < 86_400_000) p.created_at = daysAgo(1);
+}
+const withdraw = async () => {
+  const { default: login } = await import('../api/auth/login.ts');
+  return await callHandler(login as any, { action: 'withdraw' }, { action: 'withdraw' }, memberToken());
+};
+/** 토스 관리자 화면에서 취소하고 웹훅이 온다 */
+async function cancelAtToss(orderId: string) {
+  const p = toss.approved.get(orderId)!;
+  p.canceled = p.amount;
+  return await billing('webhook', { eventType: 'PAYMENT_STATUS_CHANGED', data: { paymentKey: p.paymentKey, orderId, status: 'CANCELED' } });
+}
 
 // ── 해지와 환불 ───────────────────────────────────────────
 
@@ -120,9 +143,29 @@ test('연간 환불: 취소는 됐는데 토스가 오류로 답해도 남은 �
   assert.equal(toss.approved.get(pay.order_id)!.canceled, r.body.refunded);
 });
 
+test('연간 환불이 토스 오류로 안 됐으면 바로 다시 할 수 있고, 토스에 닿지 않으면 보내지 않는다', async () => {
+  const sub = subscription({ plan_id: 'yearly', next_billing_at: day(300) });
+  payment({ amount: 547_800, supply_amount: 498_000, vat_amount: 49_800, approved_at: daysAgo(65), created_at: daysAgo(65) });
+  toss.broken = 'before';
+  assert.equal((await billing('refund', {}, memberToken())).status, 502);
+  Object.assign(toss, { broken: null, net: 'dead' });
+  assert.equal((await billing('refund', {}, memberToken())).status, 502);
+  assert.deepEqual([sub.status, toss.cancels], ['active', 0]);
+  toss.net = 'up';
+  assert.equal((await billing('refund', {}, memberToken())).status, 200);
+  assert.deepEqual([sub.status, toss.cancels], ['canceled', 1]);
+});
+
+test('해지를 저장하지 못했으면 됐다고 하지 않는다', async () => {
+  const sub = subscription({ next_billing_at: day(20) });
+  patchFate.subscriptions = 'x';
+  assert.equal((await billing('cancel', {}, memberToken())).status, 503);
+  assert.equal(sub.cancel_at_period_end, false);
+  assert.equal((await billing('cancel', {}, memberToken())).status, 200);
+  assert.equal(sub.cancel_at_period_end, true);
+});
+
 test('해지를 예약한 회원은 탈퇴할 수 있고, 예약하지 않았으면 먼저 해지하게 한다', async () => {
-  const { default: login } = await import('../api/auth/login.ts');
-  const withdraw = () => callHandler(login as any, { action: 'withdraw' }, { action: 'withdraw' }, memberToken());
   const sub = subscription({ next_billing_at: day(20) });
   assert.equal((await withdraw()).status, 409);
   assert.equal(table('users')[0].withdrawn_at, null);
@@ -226,16 +269,8 @@ test('결과를 확인 중인 구독에는 결제 예정 안내를 보내지 않
 test('결제 직후 구독을 못 늘렸어도 다음 날 다시 청구하지 않는다', async () => {
   const sub = subscription();
   const nextDay = day(1);
-  await billing('status', {}, memberToken()); // 핸들러를 먼저 불러 둔다
-  // 선점(첫 PATCH)은 되고, 결제 뒤의 갱신 두 번이 모두 실패한다
-  const original = globalThis.fetch;
-  let patches = 0;
-  globalThis.fetch = (async (input: any, init: any) => {
-    if (String(input).includes('/rest/v1/subscriptions') && init?.method === 'PATCH' && ++patches === 1) failPatches.subscriptions = 0;
-    else if (String(input).includes('/rest/v1/subscriptions') && init?.method === 'PATCH') failPatches.subscriptions = 1;
-    return original(input, init);
-  }) as any;
-  try { await nightly(); } finally { globalThis.fetch = original; failPatches.subscriptions = 0; }
+  patchFate.subscriptions = '.xx'; // 선점은 되고, 결제 뒤의 갱신 두 번이 모두 실패한다
+  await nightly();
   assert.deepEqual([charged(), sub.next_billing_at], [1, nextDay]);
 
   sub.next_billing_at = day();
@@ -321,7 +356,6 @@ test('끝난 구독에서 결제가 확인되면 멋대로 열지 않고 운영�
 test('이용 중인 구독에 남은 확인 중 결제도 밤에 맞춘다 — 돈과 이용이 어긋날 때만 알린다', async () => {
   const sub = subscription({ next_billing_at: day(29), current_period_start: daysAgo(1) });
   const row = payment({ status: 'failed', fail_reason: UNSETTLED_REASON, payment_key: null, order_id: 'first' });
-  const alerts = () => table('system_errors').map(e => e.message);
 
   toss.approved.set('first', { paymentKey: 'pk_f', amount: 54_780, at: daysAgo(1), canceled: 0 });
   await nightly();
@@ -334,9 +368,208 @@ test('이용 중인 구독에 남은 확인 중 결제도 밤에 맞춘다 — �
 
   toss.approved.set('first', { paymentKey: 'pk_f', amount: 54_780, at: daysAgo(1), canceled: 0 });
   Object.assign(row, { status: 'failed', fail_reason: UNSETTLED_REASON });
-  payment({ created_at: new Date().toISOString() }); // 그 뒤에 또 결제했다
+  sub.current_period_start = daysAgo(20); // 지금 기간은 다른 결제로 열렸다
   await nightly();
-  assert.match(alerts().at(-1)!, /환불할지/);
+  assert.match(alerts().at(-1)!, /환불할지.*first/);
+});
+
+test('확인이 필요한 결제는 하나씩 따로 알리고 운영 메일에도 적는다', async () => {
+  table('users').push({ id: 'u2', email: 'u2@example.com', name: '다른회원' });
+  for (const [id, user_id, order_id] of [['s1', MEMBER, 'order-A'], ['s2', 'u2', 'order-B']]) {
+    subscription({ id, user_id, status: 'canceled', next_billing_at: null, current_period_end: daysAgo(1) });
+    payment({ subscription_id: id, user_id, order_id, status: 'failed', fail_reason: UNSETTLED_REASON, payment_key: null });
+    toss.approved.set(order_id, { paymentKey: `pk_${order_id}`, amount: 54_780, at: daysAgo(1), canceled: 0 });
+  }
+  await nightly();
+  assert.deepEqual(table('system_errors').map(e => [e.message.match(/order-./)[0], e.user_id]), [['order-A', MEMBER], ['order-B', 'u2']]);
+  const report = mails.filter(m => m.to === 'ops@example.com').at(-1)!;
+  assert.match(report.subject, /확인 필요/);
+  assert.match(report.html, /2건/);
+});
+
+test('토스가 계속 오류를 내면 확인된 실패를 세어 세 번째에 정지하고 알린다', async () => {
+  const sub = subscription();
+  toss.broken = 'before';
+  const seen: any[] = [];
+  for (let night = 0; night < 4; night++) { await nightly(); seen.push([sub.status, sub.fail_count]); nextDay(sub); }
+  assert.deepEqual(seen, [['active', 0], ['past_due', 1], ['past_due', 2], ['paused', 3]]);
+  assert.deepEqual([charged(), mailsTo(EMAIL).filter(s => /정지/.test(s)).length], [0, 1]);
+});
+
+test('결과를 확인하는 사이에 해지해도, 결제됐으면 그 한 달은 쓰게 하고 결제되지 않았으면 그대로 끝낸다', async () => {
+  const sub = subscription();
+  await whileSilent(nightly);
+  assert.equal((await billing('cancel', {}, memberToken())).status, 200);
+  nextDay(sub);
+  await nightly();
+  assert.deepEqual([charged(), sub.status, sub.cancel_at_period_end], [1, 'active', true]);
+  assert.ok(sub.next_billing_at > day(26));
+  assert.match(mails.filter(m => /결제 완료/.test(m.subject))[0].html, /더 결제되지 않습니다/);
+  nextDay(sub); // 그 한 달이 끝났다
+  table('payments')[0].created_at = daysAgo(30);
+  await nightly();
+  assert.deepEqual([charged(), sub.status], [1, 'canceled']);
+
+  Object.assign(sub, { status: 'active', cancel_at_period_end: false, next_billing_at: day(), current_period_start: daysAgo(30) });
+  toss.net = 'dead';
+  await nightly();
+  toss.net = 'up';
+  await billing('cancel', {}, memberToken());
+  nextDay(sub);
+  await nightly();
+  assert.deepEqual([charged(), sub.status], [1, 'canceled']);
+});
+
+test('앞사람을 청구하는 사이에 해지를 예약하면 청구하지 않는다', async () => {
+  subscription({ id: 's1', next_billing_at: day(-1) });
+  table('users').push({ id: 'u2', email: 'u2@example.com', name: '다른회원' });
+  const second = subscription({ id: 's2', user_id: 'u2' });
+  toss.onCharge = () => { second.cancel_at_period_end = true; };
+  await nightly();
+  assert.deepEqual([charged(), second.status], [1, 'active']);
+  await nightly();
+  assert.deepEqual([charged(), second.status], [1, 'canceled']);
+});
+
+test('결제 결과를 확인하는 동안에는 이용권·쿠폰·환불을 막는다 — 그 결제가 갈 곳을 잃는다', async () => {
+  subscription();
+  table('coupons').push({ id: 'c1', code: 'HALF', type: 'percent', value: 50, trial_days: 0, duration_cycles: 1, max_redemptions: null, redeemed_count: 0, expires_at: null, active: true, note: null });
+  await whileSilent(nightly);
+  for (const [action, body, token] of [
+    ['admin-free-grant', { email: EMAIL, days: 30 }, memberToken(true)], ['coupon-redeem', { code: 'HALF' }, memberToken()], ['refund', {}, memberToken()],
+  ] as const) {
+    const r = await billing(action, body, token);
+    assert.deepEqual([action, r.status], [action, 409]);
+    assert.match(r.body.error, /확인하는 중/);
+  }
+});
+
+test('이용이 중지된 회원은 청구하지 않고 끝낸다', async () => {
+  const sub = subscription();
+  table('users')[0].status = 'rejected';
+  await nightly();
+  assert.deepEqual([charged(), sub.status, mailsTo(EMAIL)], [0, 'canceled', []]);
+});
+
+test('정지된 구독을 새 카드로 결제했는데 기록이 끊겨도 밤에 이어받는다', async () => {
+  const sub = subscription({ status: 'paused', fail_count: 3, next_billing_at: null });
+  patchFate.subscriptions = '..xx'; // 카드 저장과 선점은 되고, 결제 뒤의 갱신이 실패한다
+  assert.equal((await billing('change-card', { authKey: 'a', customerKey: 'ck2' }, memberToken())).status, 200);
+  assert.deepEqual([charged(), sub.status], [1, 'past_due']);
+  nextDay(sub);
+  await nightly();
+  assert.deepEqual([charged(), sub.status, sub.fail_count], [1, 'active', 0]);
+});
+
+test('정지된 구독의 새 카드가 거절되면 정지 그대로다', async () => {
+  const sub = subscription({ status: 'paused', fail_count: 3, next_billing_at: null });
+  toss.decline = '한도초과';
+  assert.equal((await billing('change-card', { authKey: 'a', customerKey: 'ck2' }, memberToken())).status, 402);
+  assert.deepEqual([sub.status, sub.next_billing_at], ['paused', null]);
+});
+
+// ── 첫 결제를 확인하는 사이에 생기는 일 ───────────────────
+
+test('첫 결제를 확인하는 사이 탈퇴한 회원의 구독은 열지 않고, 환불하라고 알린다', async () => {
+  await whileSilent(subscribe);
+  assert.equal((await withdraw()).status, 200);
+  table('payments')[0].created_at = new Date(Date.now() - 20 * 60_000).toISOString();
+  table('subscriptions')[0].current_period_start = new Date(Date.now() - 21 * 60_000).toISOString();
+  await nightly();
+  assert.deepEqual([table('subscriptions')[0].status, table('payments')[0].status], ['canceled', 'paid']);
+  assert.ok(alerts().some(m => /환불해 주세요/.test(m)));
+  assert.match(mails.filter(m => m.to === 'ops@example.com').at(-1)!.html, /환불·확인이 필요한 결제/);
+});
+
+test('결제를 확인했는데 구독을 못 열었으면, 다시 신청해도 또 결제하지 않는다', async () => {
+  await whileSilent(subscribe);
+  patchFate.subscriptions = 'x';
+  assert.equal((await subscribe()).status, 409);
+  const r = await subscribe();
+  assert.deepEqual([r.status, r.body.recovered, charged(), table('payments').map(p => p.status)], [200, true, 1, ['paid']]);
+});
+
+test('거절된 첫 결제 뒤에 구독을 닫지 못하면 알린다', async () => {
+  toss.decline = '한도초과';
+  patchFate.subscriptions = 'xx';
+  assert.equal((await subscribe()).status, 402);
+  assert.match(alerts()[0], /닫지 못했습니다/);
+});
+
+test('창을 둘 열고 신청해도 한 번만 결제된다', async () => {
+  subscription({ status: 'canceled', next_billing_at: null, current_period_end: daysAgo(60), updated_at: daysAgo(60) });
+  const both = await Promise.all([subscribe(), subscribe()]);
+  assert.deepEqual([both.map(r => r.status).sort(), charged()], [[200, 409], 1]);
+});
+
+// ── 토스 관리자 화면에서 한 환불 ──────────────────────────
+
+test('이번 달 결제를 토스에서 환불하면 구독도 끝난다. 지난 기간의 결제면 지금 구독은 그대로다', async () => {
+  const sub = subscription({ next_billing_at: day(29), current_period_start: daysAgo(1) });
+  const old = payment({ order_id: 'old', payment_key: 'pk_o', created_at: daysAgo(31), approved_at: daysAgo(31) });
+  const current = payment({ order_id: 'now', payment_key: 'pk_n' });
+  await cancelAtToss('old');
+  assert.deepEqual([sub.status, old.status, current.status], ['active', 'refunded', 'paid']);
+  await cancelAtToss('now');
+  assert.deepEqual([sub.status, sub.next_billing_at, current.status], ['canceled', null, 'refunded']);
+
+  Object.assign(sub, { status: 'trial', next_billing_at: day(7), current_period_start: new Date().toISOString() }); // 무료로 다시 시작했다
+  await cancelAtToss('now'); // 토스가 같은 웹훅을 또 보냈다
+  assert.equal(sub.status, 'trial');
+});
+
+test('정기결제를 확인하는 사이에 토스에서 취소하면 구독도 끝난다 — 다음 날 또 청구하지 않는다', async () => {
+  const sub = subscription();
+  await whileSilent(nightly);
+  await cancelAtToss(table('payments')[0].order_id);
+  assert.deepEqual([sub.status, table('payments')[0].status], ['canceled', 'refunded']);
+});
+
+test('환불 웹훅을 다 반영하지 못했으면 토스에 다시 보내 달라고 한다', async () => {
+  const sub = subscription({ next_billing_at: day(29), current_period_start: daysAgo(1) });
+  const pay = payment();
+  toss.net = 'dead';
+  await assert.doesNotReject(async () => assert.equal((await cancelAtToss('old_0')).status, 500));
+  toss.net = 'up';
+  for (const which of ['payments', 'subscriptions']) {
+    patchFate[which] = 'x';
+    assert.equal((await cancelAtToss('old_0')).status, 500);
+    assert.equal(sub.status, 'active');
+  }
+  assert.equal((await cancelAtToss('old_0')).status, 200);
+  assert.deepEqual([sub.status, pay.status], ['canceled', 'refunded']);
+});
+
+test('실패로 적은 결제가 토스에서 결제됐다고 오면 운영자에게 알린다. 확인 중인 결제는 건드리지 않는다', async () => {
+  subscription({ next_billing_at: day(1) });
+  const row = payment({ status: 'failed', fail_reason: UNSETTLED_REASON, payment_key: null, order_id: 'x' });
+  toss.approved.set('x', { paymentKey: 'pk_x', amount: 54_780, at: daysAgo(1), canceled: 0 });
+  const done = () => billing('webhook', { data: { paymentKey: 'pk_x', orderId: 'x', status: 'DONE' } });
+  await done();
+  assert.deepEqual([row.status, alerts()], ['failed', []]);
+  row.fail_reason = '한도초과';
+  await done();
+  assert.equal(row.status, 'paid');
+  assert.match(alerts()[0], /실패로 적은 결제.*주문 x/);
+});
+
+test('환불에 실패하고 구독도 되돌리지 못하면 알린다', async () => {
+  const sub = subscription({ next_billing_at: day(29) });
+  payment();
+  toss.net = 'dead';
+  patchFate.subscriptions = '.xx'; // 자리 잡기는 되고, 되돌리기가 실패한다
+  assert.equal((await billing('refund', {}, memberToken())).status, 502);
+  assert.equal(sub.status, 'canceled');
+  assert.match(alerts()[0], /되돌려 주세요/);
+});
+
+test('결제와 이용 기간의 앞뒤를 시각으로 가린다', () => {
+  const sub = { current_period_start: '2026-12-20T04:00:00+09:00' };
+  const at = (created_at: string) => paymentVsPeriod(sub, { created_at });
+  assert.equal(at('2026-11-20T04:00:00+09:00'), 'before');
+  assert.equal(at('2026-12-20T03:57:30+09:00'), 'opened'); // 청구가 2분 반 걸렸다
+  assert.equal(at('2026-12-20T04:00:05+09:00'), 'opened');
+  assert.equal(at('2026-12-25T04:00:00+09:00'), 'after');
 });
 
 // ── 결제 전 고지와 메일 ───────────────────────────────────
@@ -454,6 +687,55 @@ test('AI 김선생: 정기결제 결과를 모르면 다음 날 같은 주문을
   assert.equal(applied().at(-1), 'pro/renew');
 });
 
+test('AI 김선생: 결제를 확인했는데 구독을 못 열었으면, 다시 신청해도 또 결제하지 않는다', async () => {
+  await whileSilent(kimSubscribe);
+  patchFate.aikim_subscriptions = 'x';
+  assert.equal((await kimSubscribe()).status, 409);
+  const r = await kimSubscribe();
+  assert.deepEqual([r.status, r.body.recovered, charged(), table('aikim_payments').map(p => p.status)], [200, true, 1, ['paid']]);
+});
+
+test('AI 김선생: 첫 결제를 확인하는 사이 작업공간이 사라졌으면 열지 않고 환불하라고 알린다', async () => {
+  await whileSilent(kimSubscribe);
+  aikim.status = 404;
+  table('aikim_payments')[0].created_at = new Date(Date.now() - 20 * 60_000).toISOString();
+  kimSub().current_period_start = new Date(Date.now() - 21 * 60_000).toISOString();
+  await nightly();
+  assert.deepEqual([kimSub().status, table('aikim_payments')[0].status], ['canceled', 'paid']);
+  assert.ok(alerts().some(m => /사라진 작업공간.*환불해 주세요/.test(m)));
+});
+
+test('AI 김선생: 결과를 확인하는 사이에 해지해도 결제된 한 달은 쓰게 하고, 해지 예약이라고 알린다', async () => {
+  await kimSubscribe();
+  kimDue();
+  await whileSilent(nightly);
+  assert.equal((await kim('cancel')).status, 200);
+  nextDay(kimSub(), 'aikim_payments');
+  await nightly();
+  assert.deepEqual([charged(), kimSub().status, kimSub().cancel_at_period_end], [2, 'active', true]);
+  assert.ok(kimSub().next_billing_at > day(26));
+  assert.equal(applied().at(-1), 'pro/cancel-scheduled');
+});
+
+test('AI 김선생: 결과를 확인하는 사이에 요금제를 되돌리면 다음 결제부터 되돌린 요금제다', async () => {
+  await kimSubscribe();
+  await kim('change-plan', { plan: 'lite' });
+  kimDue();
+  await whileSilent(nightly); // 라이트로 결제됐다
+  await kim('change-plan', { plan: 'pro' });
+  nextDay(kimSub(), 'aikim_payments');
+  await nightly();
+  assert.deepEqual([charged(), kimSub().plan, kimSub().next_plan], [2, 'lite', 'pro']);
+});
+
+test('AI 김선생: 토스가 계속 오류를 내면 세 번째에 정지하고 무료로 내리라고 알린다', async () => {
+  await kimSubscribe();
+  kimDue();
+  toss.broken = 'before';
+  for (let night = 0; night < 4; night++) { await nightly(); nextDay(kimSub(), 'aikim_payments'); }
+  assert.deepEqual([charged(), kimSub().status, applied().at(-1)], [1, 'paused', 'free/paused']);
+});
+
 test('AI 김선생: 환불하다 통신이 끊겨도 구독이 남고 다시 할 수 있다', async () => {
   await kimSubscribe();
   aikim.body = { count: 0 };
@@ -464,13 +746,6 @@ test('AI 김선생: 환불하다 통신이 끊겨도 구독이 남고 다시 할
   assert.equal((await kim('refund')).status, 200);
   assert.deepEqual([kimSub().status, toss.cancels], ['canceled', 1]);
 });
-
-/** 토스 관리자 화면에서 취소하고 웹훅이 온다 */
-async function cancelAtToss(orderId: string) {
-  const p = toss.approved.get(orderId)!;
-  p.canceled = p.amount;
-  return await billing('webhook', { eventType: 'PAYMENT_STATUS_CHANGED', data: { paymentKey: p.paymentKey, orderId, status: 'CANCELED' } });
-}
 
 test('AI 김선생: 토스 관리자 화면에서 취소하면 구독도 끝나고 다음 달에 청구되지 않는다', async () => {
   await kimSubscribe();
