@@ -3373,19 +3373,21 @@ async function aikimTossRefund(orderId: string, status: string, refundedAmount: 
   }
 
   const deps = creditDeps();
-  const order = await deps.get(orderId);
+  const { data: found, error: orderError } = await supabase.from('aikim_credit_orders').select('*').eq('order_id', orderId).maybeSingle();
+  if (orderError) return false;
+  const order = found as CreditOrder | null;
   // 결제 화면에서 환불 중이면 그쪽이 끝낸다. 결제 확인 중(charging)이면 주문 정리가 '결제 없음'으로 닫는다
   if (!order || !['paid', 'grant_pending', 'granted', 'grant_failed', 'revoked'].includes(order.status)) return true;
   if (status !== 'refunded') {
-    await deps.report('추가 크레딧 결제가 토스에서 일부만 취소됐습니다 — 크레딧은 그대로입니다. 확인이 필요합니다', `${orderId} ${refundedAmount}원`);
+    await deps.report(`추가 크레딧 결제가 토스에서 일부만 취소됐습니다 — 크레딧은 그대로입니다. 확인이 필요합니다 (주문 ${orderId})`, `${refundedAmount}원`);
     return true;
   }
   const r = await resumeCreditRefund(deps, order); // 크레딧 회수 → 카드 취소(이미 취소됨) → 환불됨
   if ('order' in r) { await aikimCreditRefundEmail(r.order); return true; }
   if (r.code !== 'used') return false;
   // 돈은 이미 돌려줬는데 크레딧을 썼다. 회수할 수 없으니 환불로만 적고 알린다
-  await deps.move(orderId, [order.status], { status: 'refunded', refunded_at: now, refunded_amount: refundedAmount });
-  await deps.report('토스에서 취소한 추가 크레딧은 이미 쓰여 회수하지 못했습니다', orderId);
+  if (!(await deps.move(orderId, [order.status], { status: 'refunded', refunded_at: now, refunded_amount: refundedAmount }))) return false;
+  await deps.report(`토스에서 취소한 추가 크레딧은 이미 쓰여 회수하지 못했습니다 (주문 ${orderId})`);
   return true;
 }
 
