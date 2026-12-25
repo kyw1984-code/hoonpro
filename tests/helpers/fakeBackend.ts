@@ -78,6 +78,7 @@ const DEFAULTS: Record<string, Row> = {
   subscriptions: { fail_count: 0, cancel_at_period_end: false, billing_key_enc: null, card_summary: null, coupon_id: null, canceled_at: null },
   aikim_subscriptions: { fail_count: 0, cancel_at_period_end: false, next_plan: null, synced_at: null, sync_error: null, canceled_at: null },
   referral_rewards: { consumed_at: null, consumed_order_id: null },
+  system_errors: { count: 1, resolved_at: null },
 };
 /** 유일 색인 — 겹치면 23505. [열들, 이 줄에만 적용] */
 const UNIQUE: Record<string, [string[], ((r: Row) => boolean)?][]> = {
@@ -139,7 +140,7 @@ function fakeDb(url: URL, method: string, headers: Headers, body: any): Response
   let hit: Row[];
   if (method === 'POST') {
     hit = (Array.isArray(body) ? body : [body]).map(r => ({
-      id: crypto.randomUUID(), created_at: new Date().toISOString(), sent_at: new Date().toISOString(), ...DEFAULTS[name], ...r,
+      id: crypto.randomUUID(), created_at: new Date().toISOString(), sent_at: new Date().toISOString(), last_seen_at: new Date().toISOString(), ...DEFAULTS[name], ...r,
     }));
     for (const [cols, when] of UNIQUE[name] ?? []) {
       const clash = hit.some(h => (!when || when(h)) && table(name).some(r => (!when || when(r)) && cols.every(c => r[c] === h[c])));

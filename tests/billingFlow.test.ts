@@ -398,13 +398,45 @@ test('확인이 필요한 결제는 하나씩 따로 알리고 운영 메일에�
   assert.match(report.html, /2건/);
 });
 
-test('토스가 계속 오류를 내면 확인된 실패를 세어 세 번째에 정지하고 알린다', async () => {
+test('토스가 계속 오류를 내면 확인된 실패를 세어 세 번째에 정지한다. 그 전에 먼저 알린다', async () => {
   const sub = subscription();
   toss.broken = 'before';
   const seen: any[] = [];
-  for (let night = 0; night < 4; night++) { await nightly(); seen.push([sub.status, sub.fail_count]); nextDay(sub); }
-  assert.deepEqual(seen, [['active', 0], ['past_due', 1], ['past_due', 2], ['paused', 3]]);
-  assert.deepEqual([charged(), mailsTo(EMAIL).filter(s => /정지/.test(s)).length], [0, 1]);
+  for (let night = 0; night < 4; night++) {
+    mails.length = 0;
+    await nightly();
+    seen.push([sub.status, mailsTo(EMAIL).filter(s => /늦어지고|정지/.test(s)).map(s => s.slice(6))]);
+    nextDay(sub);
+  }
+  assert.deepEqual(seen, [
+    ['active', []], ['past_due', ['결제가 늦어지고 있습니다']], ['past_due', ['결제가 늦어지고 있습니다']], ['paused', ['구독이 정지됐습니다']],
+  ]);
+  assert.equal(charged(), 0);
+  assert.match(mails.at(-2)!.html, /사유: 결제사 응답을 받지 못했습니다/);
+  await nightly(); // 정지된 뒤 남은 확인 중 결제도 닫는다
+  assert.deepEqual([...new Set(table('payments').map(p => p.fail_reason))], ['결제가 이루어지지 않았습니다.']);
+});
+
+test('토스가 사흘 멈췄다 살아나면 정지하지 않고 결제한다', async () => {
+  const sub = subscription();
+  for (let night = 0; night < 4; night++) {
+    toss.broken = night < 3 ? 'before' : null;
+    await nightly();
+    if (night < 3) nextDay(sub);
+  }
+  assert.deepEqual([charged(), sub.status, sub.fail_count], [1, 'active', 0]);
+});
+
+test('해지를 예약하고 확인 중이던 결제가 토스에서 취소됐으면, 다시 시도한다는 말 없이 끝낸다', async () => {
+  const sub = subscription();
+  await whileSilent(nightly);
+  await billing('cancel', {}, memberToken());
+  const paid = [...toss.approved.values()][0];
+  paid.canceled = paid.amount; // 토스에서 취소했는데 웹훅이 오지 않았다
+  nextDay(sub);
+  mails.length = 0;
+  await nightly();
+  assert.deepEqual([sub.status, charged(), mailsTo(EMAIL)], ['canceled', 1, []]);
 });
 
 test('결과를 확인하는 사이에 해지해도, 결제됐으면 그 한 달은 쓰게 하고 결제되지 않았으면 그대로 끝낸다', async () => {
@@ -495,7 +527,7 @@ test('첫 결제를 확인하는 사이 탈퇴한 회원의 구독은 열지 않
   await nightly();
   assert.deepEqual([table('subscriptions')[0].status, table('payments')[0].status], ['canceled', 'paid']);
   assert.ok(alerts().some(m => /환불해 주세요/.test(m)));
-  assert.match(mails.filter(m => m.to === 'ops@example.com').at(-1)!.html, /환불·확인이 필요한 결제/);
+  assert.match(mails.filter(m => m.to === 'ops@example.com').at(-1)!.html, /처리할 오류/);
 });
 
 test('결제를 확인했는데 구독을 못 열었으면, 다시 신청해도 또 결제하지 않는다', async () => {
@@ -537,6 +569,27 @@ test('이번 달 결제를 토스에서 환불하면 구독도 끝난다. 지난
   Object.assign(sub, { status: 'trial', next_billing_at: day(7), current_period_start: new Date().toISOString() }); // 무료로 다시 시작했다
   await cancelAtToss('now'); // 토스가 같은 웹훅을 또 보냈다
   assert.equal(sub.status, 'trial');
+});
+
+test('몇 분 사이에 두 번 결제된 것 가운데 하나를 환불하면, 구독은 남은 결제로 이어진다', async () => {
+  const sub = subscription({ next_billing_at: day(29), current_period_start: daysAgo(1) });
+  const soon = new Date(Date.parse(daysAgo(1)) - 5 * 60_000).toISOString();
+  payment({ order_id: 'twice', payment_key: 'pk_2', created_at: soon, approved_at: soon });
+  const kept = payment({ order_id: 'kept', payment_key: 'pk_k' });
+  await cancelAtToss('twice');
+  assert.deepEqual([sub.status, kept.status], ['active', 'paid']);
+  await cancelAtToss('kept');
+  assert.equal(sub.status, 'canceled');
+});
+
+test('이미 결제한 기간에 겹친 확인 중 결제가 결제된 것으로 밝혀지면 알린다', async () => {
+  const sub = subscription({ next_billing_at: day(29), current_period_start: daysAgo(1) });
+  payment({ order_id: 'kept', payment_key: 'pk_k' });
+  payment({ status: 'failed', fail_reason: UNSETTLED_REASON, payment_key: null, order_id: 'twice' });
+  toss.approved.set('twice', { paymentKey: 'pk_2', amount: 54_780, at: daysAgo(1), canceled: 0 });
+  await nightly();
+  assert.equal(sub.status, 'active');
+  assert.match(alerts()[0], /환불할지.*twice/);
 });
 
 test('정기결제를 확인하는 사이에 토스에서 취소하면 구독도 끝난다 — 다음 날 또 청구하지 않는다', async () => {
@@ -718,12 +771,27 @@ test('AI 김선생: 결제를 확인했는데 구독을 못 열었으면, 다시
 
 test('AI 김선생: 첫 결제를 확인하는 사이 작업공간이 사라졌으면 열지 않고 환불하라고 알린다', async () => {
   await whileSilent(kimSubscribe);
-  aikim.status = 404;
+  Object.assign(aikim, { status: 404, body: { error: 'not_found' } });
   table('aikim_payments')[0].created_at = new Date(Date.now() - 20 * 60_000).toISOString();
   kimSub().current_period_start = new Date(Date.now() - 21 * 60_000).toISOString();
   await nightly();
   assert.deepEqual([kimSub().status, table('aikim_payments')[0].status], ['canceled', 'paid']);
   assert.ok(alerts().some(m => /사라진 작업공간.*환불해 주세요/.test(m)));
+});
+
+test('AI 김선생: 환불해야 하는 결제가 있는데 다시 신청하면 또 결제하지 않는다', async () => {
+  await whileSilent(kimSubscribe);
+  Object.assign(aikim, { status: 404, body: { error: 'not_found' } });
+  const r = await kimSubscribe();
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /환불/);
+  assert.equal(charged(), 1);
+});
+
+test('AI 김선생: 배포 사고로 404가 나온 것이면 작업공간이 사라졌다고 보지 않는다', async () => {
+  await whileSilent(kimSubscribe);
+  Object.assign(aikim, { status: 404, body: {} });
+  assert.deepEqual([(await kimSubscribe()).body.recovered, charged(), kimSub().status], [true, 1, 'active']);
 });
 
 test('AI 김선생: 결과를 확인하는 사이에 해지해도 결제된 한 달은 쓰게 하고, 해지 예약이라고 알린다', async () => {
@@ -783,6 +851,15 @@ test('AI 김선생: 지난달 결제를 취소하면 지금 구독은 그대로�
   assert.equal(charged(), 2);
   await cancelAtToss(first);
   assert.deepEqual([table('aikim_payments')[0].status, kimSub().status], ['refunded', 'active']);
+});
+
+test('AI 김선생: 몇 분 사이에 두 번 결제된 것 가운데 하나를 환불하면, 구독은 남은 결제로 이어진다', async () => {
+  await kimSubscribe();
+  const kept = table('aikim_payments')[0];
+  table('aikim_payments').push({ ...kept, id: 'dup', order_id: 'dup', payment_key: 'pk_dup', created_at: new Date(Date.parse(kept.created_at) - 5 * 60_000).toISOString() });
+  toss.approved.set('dup', { paymentKey: 'pk_dup', amount: kept.amount, at: kept.created_at, canceled: 0 });
+  await cancelAtToss('dup');
+  assert.deepEqual([kimSub().status, kept.status, applied()], ['active', 'paid', ['pro/subscribe']]);
 });
 
 test('AI 김선생: 토스에서 추가 크레딧을 취소하면 크레딧을 회수하고 환불로 적는다', async () => {

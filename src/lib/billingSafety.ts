@@ -73,6 +73,12 @@ export function paymentVsPeriod(
   return gap > SAME_MOMENT_MS ? 'after' : 'opened';
 }
 
+/** 지금 이용 기간의 결제로 칠 수 있는 가장 이른 시각 (paymentVsPeriod의 'before'와 같은 경계) */
+export function periodFloor(sub: { current_period_start?: string | null }): string {
+  const start = Date.parse(sub.current_period_start ?? '');
+  return new Date(Number.isFinite(start) ? start - SAME_MOMENT_MS : 0).toISOString();
+}
+
 // ── 결제 전 고지 ──────────────────────────────────────────
 
 /** 결제일보다 이만큼 넘게 이르게 보낸 메일은 사전 고지로 치지 않는다 */
