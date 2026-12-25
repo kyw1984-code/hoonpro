@@ -780,6 +780,14 @@ async function chargeRecorded(
   return { order: fresh, result, resumed: false, fails };
 }
 
+/**
+ * 읽은 뒤로 해지 예약이 바뀌지 않았을 때만 자리를 잡는다. 크론은 구독을 처음에 한꺼번에 읽으므로,
+ * 앞사람을 청구하는 사이에 해지를 예약한 사람까지 청구할 수 있다. 빈 값은 예약하지 않은 것이다.
+ */
+function sameReservation(claim: any, sub: any): any {
+  return sub.cancel_at_period_end ? claim.eq('cancel_at_period_end', true) : claim.not('cancel_at_period_end', 'is', true);
+}
+
 // 정기 청구 1건 실행 — payments 기록 + 구독 상태 갱신까지 담당
 //   uncertain  결제가 됐는지 모른다. 구독은 그대로 두고, 내일 크론이 그 주문 번호로 확인한다
 //   skipped    청구하지 않았다 (다른 실행이 가져갔거나, 읽은 뒤에 회원이 해지를 예약했다)
@@ -806,13 +814,11 @@ async function chargeSubscription(sub: any, plan: any, user: any, maxFail = MAX_
   // 청구 전 선점 — 결제 성공 후 갱신 전에 함수가 중단돼도 다음 실행이 다시 청구하지 않도록
   // next_billing_at을 먼저 미뤄 둔다. (실패 시 아래에서 재시도 일자로 다시 조정)
   const claimDate = addDays(kstToday(), 1);
-  const { data: claimed } = await supabase
+  const { data: claimed } = await sameReservation(supabase
     .from('subscriptions')
     .update({ next_billing_at: claimDate, updated_at: new Date().toISOString() })
     .eq('id', sub.id)
-    .lte('next_billing_at', kstToday())
-    // 앞사람을 청구하는 사이에 해지를 예약했으면 청구하지 않는다 (크론은 구독을 처음에 한꺼번에 읽는다)
-    .eq('cancel_at_period_end', Boolean(sub.cancel_at_period_end))
+    .lte('next_billing_at', kstToday()), sub)
     .select('id');
   if (!claimed || claimed.length === 0) return { ok: false, skipped: true, failReason: '이미 다른 곳에서 처리하고 있습니다.' };
 
@@ -3397,9 +3403,9 @@ async function aikimCharge(sub: any, maxFail = AIKIM_MAX_FAIL): Promise<ChargeOu
 
   // 청구 전에 결제일을 내일로 밀어 자리를 잡는다 (중간에 함수가 죽어도 두 번 청구하지 않게)
   const today = kstToday();
-  const { data: claimed } = await supabase.from('aikim_subscriptions')
+  const { data: claimed } = await sameReservation(supabase.from('aikim_subscriptions')
     .update({ next_billing_at: addDays(today, 1) })
-    .eq('id', sub.id).lte('next_billing_at', today).eq('cancel_at_period_end', Boolean(sub.cancel_at_period_end)).select('id');
+    .eq('id', sub.id).lte('next_billing_at', today), sub).select('id');
   if (!claimed || claimed.length === 0) return { ok: false, skipped: true, failReason: '이미 다른 곳에서 처리하고 있습니다.' };
 
   const billingKey = decryptBillingKey(sub.billing_key_enc);

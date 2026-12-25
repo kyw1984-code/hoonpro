@@ -431,6 +431,12 @@ test('앞사람을 청구하는 사이에 해지를 예약하면 청구하지 �
   assert.deepEqual([charged(), second.status], [1, 'canceled']);
 });
 
+test('해지 예약 칸이 비어 있는 구독도 청구한다', async () => {
+  const sub = subscription({ cancel_at_period_end: null });
+  await nightly();
+  assert.deepEqual([charged(), sub.status], [1, 'active']);
+});
+
 test('결제 결과를 확인하는 동안에는 이용권·쿠폰·환불을 막는다 — 그 결제가 갈 곳을 잃는다', async () => {
   subscription();
   table('coupons').push({ id: 'c1', code: 'HALF', type: 'percent', value: 50, trial_days: 0, duration_cycles: 1, max_redemptions: null, redeemed_count: 0, expires_at: null, active: true, note: null });
